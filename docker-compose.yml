@@ -1,0 +1,50 @@
+# Super Girlfriend — container stack with persistent memory volume
+# Usage:
+#   cp .env.example .env   # then fill API keys as needed
+#   docker compose up --build
+#
+# Ollama on the host (recommended for GPU): set in .env
+#   OLLAMA_BASE_URL=http://host.docker.internal:11434
+# Linux Docker 20.10+ maps host.docker.internal via extra_hosts below.
+# -----------------------------------------------------------------------------
+
+services:
+  super-girlfriend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: super-girlfriend:latest
+    container_name: super-girlfriend-app
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-1.5-flash}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      OPENAI_ORG_ID: ${OPENAI_ORG_ID:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-3-5-sonnet-20241022}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2}
+      HUGGINGFACE_API_TOKEN: ${HUGGINGFACE_API_TOKEN:-}
+      SMART_HOME_WEBHOOK_URL: ${SMART_HOME_WEBHOOK_URL:-}
+      DEFAULT_USER_NAME: ${DEFAULT_USER_NAME:-Shamim}
+      PYTHONPATH: /app
+      SGF_DEBUG: ${SGF_DEBUG:-0}
+    volumes:
+      - supergirlfriend_data:/app/girlfriend/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - supergirlfriend_net
+
+networks:
+  supergirlfriend_net:
+    driver: bridge
+
+volumes:
+  supergirlfriend_data:
+    name: supergirlfriend_data

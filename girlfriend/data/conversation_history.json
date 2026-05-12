@@ -1,0 +1,34 @@
+{
+  "turns": [
+    {
+      "user": "hi",
+      "assistant": "I'm running in fully offline fallback mode because no cloud or local model produced a response. Start Ollama or add GEMINI_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY to your .env file, then try again.\n\nI heard you say: hi",
+      "emotion": "neutral",
+      "ts": "2026-05-12T10:52:57.577867Z"
+    },
+    {
+      "user": "What are you doing?",
+      "assistant": "I'm running in fully offline fallback mode because no cloud or local model produced a response. Start Ollama or add GEMINI_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY to your .env file, then try again.\n\nI heard you say: What are you doing?",
+      "emotion": "neutral",
+      "ts": "2026-05-12T10:53:56.058526Z"
+    },
+    {
+      "user": "what is your name ?",
+      "assistant": "I opened a browser search for 'your name ?'.",
+      "emotion": "thinking",
+      "ts": "2026-05-12T10:56:10.856058Z"
+    },
+    {
+      "user": "ami tomake jigges koreci",
+      "assistant": "I'm running in fully offline fallback mode because no cloud or local model produced a response. Start Ollama or add GEMINI_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY to your .env file, then try again.\n\nI heard you say: ami tomake jigges koreci",
+      "emotion": "neutral",
+      "ts": "2026-05-12T10:56:50.313387Z"
+    },
+    {
+      "user": "Hi",
+      "assistant": "I'm running in fully offline fallback mode because no cloud or local model produced a response. Start Ollama or add GEMINI_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY to your .env file, then try again.\n\nI heard you say: Hi",
+      "emotion": "neutral",
+      "ts": "2026-05-12T10:57:05.604779Z"
+    }
+  ]
+}

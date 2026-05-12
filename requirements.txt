@@ -1,0 +1,34 @@
+# Super Girlfriend — Python dependencies (pin ranges for reproducibility)
+# Install: pip install -r requirements.txt
+
+# UI
+PyQt6>=6.6.0,<7.0.0
+
+# Voice & input
+SpeechRecognition>=3.10.0,<4.0.0
+pyaudio>=0.2.14
+pyttsx3>=2.90,<3.0.0
+
+# System / automation
+pyautogui>=0.9.54,<1.0.0
+keyboard>=0.13.5,<1.0.0
+psutil>=5.9.0,<6.0.0
+
+# AI providers
+google-generativeai>=0.8.0,<1.0.0
+openai>=1.40.0,<2.0.0
+anthropic>=0.34.0,<1.0.0
+
+# HTTP (ChromaDB optional: pip install "chromadb>=0.5.0,<1.0.0" after MSVC Build Tools on Win/py312)
+requests>=2.31.0,<3.0.0
+httpx>=0.27.0,<1.0.0
+
+# Config & async
+python-dotenv>=1.0.0,<2.0.0
+
+# Data / ML utilities (used by bridges and vector pipeline)
+numpy>=1.26.0,<3.0.0
+
+# Testing
+pytest>=8.0.0,<9.0.0
+pytest-qt>=4.4.0,<5.0.0

@@ -1,0 +1,193 @@
+"""
+Routes prompts across local Ollama, Gemini, OpenAI, and Claude with policy-based
+selection and automatic degradation handled by ``FallbackHandler``.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from dataclasses import dataclass, field
+from typing import Any, Callable, Optional
+
+from girlfriend.ai_models.claude_bridge import ClaudeBridge
+from girlfriend.ai_models.fallback_handler import FallbackHandler
+from girlfriend.ai_models.gemini_bridge import GeminiBridge
+from girlfriend.ai_models.local_llm_bridge import LocalLLMBridge
+from girlfriend.ai_models.openai_bridge import OpenAIBridge
+
+logger = logging.getLogger(__name__)
+
+
+def _load_dotenv() -> None:
+    try:
+        from dotenv import load_dotenv  # type: ignore import-not-found
+    except ImportError:
+        logger.debug("python-dotenv not installed; relying on process environment only.")
+        return
+    load_dotenv()
+
+
+def _is_complex_prompt(text: str) -> bool:
+    lowered = text.lower()
+    if len(text) > 900:
+        return True
+    keywords = (
+        "debug",
+        "stack trace",
+        "refactor",
+        "algorithm",
+        "complexity",
+        "formal proof",
+        "sql query",
+        "regex",
+        "cryptography",
+        "tensorflow",
+        "pytorch",
+    )
+    return any(k in lowered for k in keywords)
+
+
+def _is_romantic_prompt(text: str) -> bool:
+    lowered = text.lower()
+    cues = (
+        "i love you",
+        "kiss",
+        "miss you",
+        "heart",
+        "poem",
+        "song for me",
+        "how do you feel about me",
+        "cute",
+        "beautiful",
+    )
+    return any(c in lowered for c in cues)
+
+
+@dataclass(frozen=True)
+class RouterResult:
+    text: str
+    provider: str
+    metadata: dict[str, Any]
+
+
+@dataclass
+class ModelRouter:
+    """
+    Default routing policy:
+    1. Local Ollama when healthy and the configured model is present.
+    2. Google Gemini when configured (broad free-tier coverage).
+    3. OpenAI for analytically complex prompts when configured.
+    4. Claude for emotionally creative prompts when configured.
+    5. Any remaining configured provider via ``FallbackHandler``.
+    """
+
+    local: LocalLLMBridge = field(default_factory=LocalLLMBridge)
+    gemini: GeminiBridge = field(default_factory=GeminiBridge)
+    openai: OpenAIBridge = field(default_factory=OpenAIBridge)
+    claude: ClaudeBridge = field(default_factory=ClaudeBridge)
+
+    def __post_init__(self) -> None:
+        _load_dotenv()
+
+    def probe_providers(self) -> dict[str, Any]:
+        return {
+            "local": self.local.health_check(),
+            "gemini": self.gemini.health_check(),
+            "openai": self.openai.health_check(),
+            "claude": self.claude.health_check(),
+        }
+
+    def _local_ready(self) -> bool:
+        report = self.local.health_check()
+        return bool(report.get("ok")) and bool(report.get("model_available"))
+
+    def _ordered_generators(
+        self,
+        user_prompt: str,
+    ) -> list[tuple[str, Callable[..., str]]]:
+        complex_prompt = _is_complex_prompt(user_prompt)
+        romantic = _is_romantic_prompt(user_prompt)
+
+        chain: list[tuple[str, Callable[..., str]]] = []
+
+        if self._local_ready():
+            chain.append(("ollama", self.local.generate))
+
+        if self.gemini.is_configured():
+            chain.append(("gemini", self.gemini.generate))
+
+        if complex_prompt and self.openai.is_configured():
+            chain.append(("openai_complex", self.openai.generate))
+
+        if romantic and self.claude.is_configured():
+            chain.append(("claude_romantic", self.claude.generate))
+
+        if self.openai.is_configured():
+            chain.append(("openai", self.openai.generate))
+
+        if self.claude.is_configured():
+            chain.append(("claude", self.claude.generate))
+
+        deduped: list[tuple[str, Callable[..., str]]] = []
+        seen: set[int] = set()
+        for label, fn in chain:
+            fid = id(fn)
+            if fid in seen:
+                continue
+            seen.add(fid)
+            deduped.append((label, fn))
+
+        if not deduped:
+            deduped.append(
+                (
+                    "ollama_last_chance",
+                    self.local.generate,
+                )
+            )
+
+        return deduped
+
+    def generate(
+        self,
+        prompt: str,
+        *,
+        system: Optional[str] = None,
+        temperature: float = 0.65,
+        max_tokens: int = 1024,
+    ) -> RouterResult:
+        user_prompt = prompt.strip()
+        if not user_prompt:
+            raise ValueError("Prompt must not be empty.")
+
+        chain = self._ordered_generators(user_prompt)
+        handler = FallbackHandler(chain)
+        text, attempts = handler.generate(
+            user_prompt,
+            system=system,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+
+        provider = "unknown"
+        for attempt in reversed(attempts):
+            if attempt.ok:
+                provider = attempt.provider
+                break
+
+        meta = {
+            "attempts": [a.__dict__ for a in attempts],
+            "policy": {
+                "complex": _is_complex_prompt(user_prompt),
+                "romantic": _is_romantic_prompt(user_prompt),
+                "default_user": os.environ.get("DEFAULT_USER_NAME", "Shamim"),
+            },
+            "providers": {
+                "local_ready": self._local_ready(),
+                "gemini_configured": self.gemini.is_configured(),
+                "openai_configured": self.openai.is_configured(),
+                "claude_configured": self.claude.is_configured(),
+            },
+        }
+
+        return RouterResult(text=text, provider=provider, metadata=meta)

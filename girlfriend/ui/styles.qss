@@ -1,0 +1,112 @@
+/* Super Girlfriend — glass morphism dark theme */
+QMainWindow, QWidget#RootGlass {
+  background: qlineargradient(
+    x1:0 y1:0, x2:1 y2:1,
+    stop:0 #12061f,
+    stop:0.45 #2a0f33,
+    stop:1 #3a0f28
+  );
+  color: #fbe9ff;
+  font-family: "Segoe UI", "Inter", sans-serif;
+}
+
+QScrollArea {
+  border: none;
+  background: transparent;
+}
+
+QWidget#ChatGlass {
+  background-color: rgba(20, 10, 30, 0.45);
+  border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+QLineEdit#ChatInput {
+  background-color: rgba(10, 5, 20, 0.55);
+  border-radius: 16px;
+  border: 1px solid rgba(255, 160, 220, 0.35);
+  padding: 10px 14px;
+  color: #fde9ff;
+  selection-background-color: #b94dff;
+}
+
+QPushButton#SendButton {
+  background: qlineargradient(x1:0 y1:0, x2:1 y2:1, stop:0 #c050ff, stop:1 #ff4fa3);
+  color: white;
+  border-radius: 16px;
+  padding: 10px 18px;
+  font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+QPushButton#SendButton:hover {
+  background: qlineargradient(x1:0 y1:0, x2:1 y2:1, stop:0 #d070ff, stop:1 #ff6fb8);
+}
+QPushButton#SendButton:pressed {
+  background: #9030c0;
+}
+
+QPushButton#GhostButton {
+  background-color: rgba(255, 255, 255, 0.08);
+  color: #f8d8ff;
+  border-radius: 14px;
+  padding: 8px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+QPushButton#GhostButton:hover {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+QLabel#TitleLabel {
+  font-size: 22px;
+  font-weight: 700;
+  color: #ffe9fb;
+}
+
+QLabel#SubtitleLabel {
+  font-size: 12px;
+  color: rgba(255, 220, 245, 0.75);
+}
+
+QFrame#Divider {
+  background-color: rgba(255, 255, 255, 0.08);
+  max-height: 1px;
+  min-height: 1px;
+}
+
+QMenuBar {
+  background-color: rgba(10, 5, 20, 0.75);
+  color: #fbe9ff;
+}
+QMenuBar::item:selected {
+  background: rgba(200, 80, 200, 0.35);
+}
+
+QStatusBar {
+  background: rgba(10, 5, 20, 0.65);
+  color: rgba(255, 230, 250, 0.85);
+}
+
+QScrollBar:vertical {
+  background: rgba(0, 0, 0, 0.2);
+  width: 12px;
+  margin: 4px 2px 4px 0;
+  border-radius: 6px;
+}
+QScrollBar::handle:vertical {
+  background: rgba(255, 140, 220, 0.45);
+  min-height: 24px;
+  border-radius: 6px;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+  height: 0;
+}
+
+QScrollBar:horizontal {
+  height: 0;
+}
+
+QToolTip {
+  background-color: rgba(30, 12, 40, 0.95);
+  color: #ffe9ff;
+  border: 1px solid rgba(255, 160, 220, 0.35);
+}
