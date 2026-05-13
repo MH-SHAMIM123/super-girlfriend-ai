@@ -25,8 +25,11 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from girlfriend.core.ai_orchestrator import AIOrchestrator, OrchestrationResult
+from girlfriend.core.ai_orchestrator import AIOrchestrator
 from girlfriend.plugins.plugin_manager import PluginManager
+from girlfriend.services.event_bus import EventBus
+from girlfriend.services.events import AssistantResponseGenerated, EmotionChanged, MessageReceived
+from girlfriend.services.orchestration_service import OrchestrationRequest
 from girlfriend.ui.girlfriend_animation import GirlfriendAnimationWidget
 from girlfriend.ui.widgets import ChatBubbleWidget, WaveformWidget
 from girlfriend.utils.background_tasks import BackgroundTaskRunner
@@ -53,6 +56,13 @@ class _TtsSignals(QObject):
 
 class _EmotionSignals(QObject):
     changed = pyqtSignal(str)
+
+
+class _EventUiBridge(QObject):
+    """Marshals bus events onto the GUI thread via Qt signals."""
+
+    assistant_response = pyqtSignal(object)
+    emotion_changed = pyqtSignal(str)
 
 
 class MainWindow(QMainWindow):
@@ -82,10 +92,42 @@ class MainWindow(QMainWindow):
         self._plugins = PluginManager()
         self._plugins.load_builtin_examples()
 
+        self._event_bus = EventBus()
+        self._event_bridge = _EventUiBridge(self)
+        self._event_bridge.assistant_response.connect(self._on_bus_assistant_response)
+        self._event_bridge.emotion_changed.connect(self._emotion_signals.changed.emit)
+
+        def _forward_assistant(ev: AssistantResponseGenerated) -> None:
+            self._event_bridge.assistant_response.emit(ev)
+
+        def _forward_emotion(ev: EmotionChanged) -> None:
+            self._event_bridge.emotion_changed.emit(ev.new_emotion)
+
+        self._event_bus.subscribe(EmotionChanged, _forward_emotion)
+        self._event_bus.subscribe(
+            MessageReceived,
+            lambda ev: logger.debug(
+                "event_bus: message_received sender=%s chars=%d",
+                ev.sender,
+                len(ev.content or ""),
+            ),
+        )
+        self._event_bus.subscribe(
+            AssistantResponseGenerated,
+            lambda ev: logger.info(
+                "event_bus: assistant_response source=%s emotion=%s chars=%d",
+                ev.source,
+                ev.emotion,
+                len(ev.response_text or ""),
+            ),
+        )
+        self._event_bus.subscribe(AssistantResponseGenerated, _forward_assistant)
+
         self._orchestrator = AIOrchestrator(
             require_wake_word=self._config.get_bool("require_wake_word", True),
             plugin_manager=self._plugins,
-            on_emotion=lambda e: self._emotion_signals.changed.emit(e),
+            event_bus=self._event_bus,
+            on_emotion=None,
             on_tts_start=lambda t: self._tts_signals.started.emit(t),
             on_tts_done=lambda t: self._tts_signals.finished.emit(t),
         )
@@ -244,8 +286,20 @@ class MainWindow(QMainWindow):
         self._runner.run(self._execute_pipeline, text)
 
     def _execute_pipeline(self, text: str) -> dict[str, Any]:
-        result = self._orchestrator.handle_text(text)
-        return {"kind": "orchestrator", "user": text, "result": result}
+        self._orchestrator.orchestration_service.process(OrchestrationRequest(text=text))
+        return {"kind": "orchestrator", "user": text}
+
+    def _on_bus_assistant_response(self, ev: object) -> None:
+        if not isinstance(ev, AssistantResponseGenerated):
+            return
+        self._append_bubble("assistant", ev.response_text)
+        meta = ev.router_metadata or {}
+        prov = ev.router_provider or ""
+        self.statusBar().showMessage(
+            f"Source={ev.source} emotion={ev.emotion} provider={prov}"
+        )
+        if meta:
+            logger.debug("Router metadata: %s", meta)
 
     def _on_pipeline_finished(self, payload: object) -> None:
         self._thinking_label.setText("")
@@ -257,18 +311,6 @@ class MainWindow(QMainWindow):
         if kind != "orchestrator":
             logger.error("Unexpected pipeline kind: %s", kind)
             return
-        result = payload.get("result")
-        if not isinstance(result, OrchestrationResult):
-            logger.error("Missing orchestration result.")
-            return
-        self._append_bubble("assistant", result.reply)
-        meta = result.router_metadata or {}
-        prov = result.router_provider or ""
-        self.statusBar().showMessage(
-            f"Source={result.source} emotion={result.emotion} provider={prov}"
-        )
-        if meta:
-            logger.debug("Router metadata: %s", meta)
 
     def _on_pipeline_failed(self, message: str) -> None:
         self._thinking_label.setText("")

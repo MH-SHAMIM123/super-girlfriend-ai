@@ -5,7 +5,6 @@ Anthropic Claude bridge with API key validation.
 from __future__ import annotations
 
 import logging
-import os
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -18,8 +17,10 @@ class ClaudeBridge:
     api_key: Optional[str] = None
 
     def __post_init__(self) -> None:
-        self.api_key = (self.api_key or os.environ.get("ANTHROPIC_API_KEY") or "").strip()
-        env_model = (os.environ.get("ANTHROPIC_MODEL") or "").strip()
+        from girlfriend.core.security import SecurityManager
+
+        self.api_key = (self.api_key or SecurityManager.get_optional_secret("ANTHROPIC_API_KEY") or "").strip()
+        env_model = (SecurityManager.get_env("ANTHROPIC_MODEL") or "").strip()
         if env_model:
             self.model = env_model
         else:

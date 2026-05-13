@@ -1,5 +1,10 @@
 # Super Girlfriend — production-oriented Python 3.12 runtime for AI + PyQt6 workloads
 # -----------------------------------------------------------------------------
+# Architecture (in-container): Qt UI + ``AIOrchestrator`` hosts ``OrchestrationService``
+# (commands, plugins, LLM routing) with optional ``EventBus`` subscribers for decoupled UX.
+#
+# Stateful paths (mount a volume on /app/girlfriend/data; optional bind ``.env`` at /app/.env):
+#   - SQLite + JSON sidecars live under ``girlfriend/data`` unless ``SGF_DATA_DIR`` is set.
 # Design goals:
 #   - Reproducible Debian bookworm base with security updates channel
 #   - Layer caching: system packages → pip dependencies → application source
@@ -69,10 +74,11 @@ COPY .env.example /app/.env.example
 RUN mkdir -p /app/girlfriend/data/logs /app/girlfriend/data/vectors \
     && chmod -R a+rX /app/girlfriend
 
-ENV PYTHONPATH=/app
+ENV PYTHONPATH=/app \
+    SGF_DATA_DIR=/app/girlfriend/data
 
 HEALTHCHECK --interval=60s --timeout=15s --start-period=60s --retries=3 \
-    CMD python -c "from pathlib import Path; import sys; p=Path('/app/girlfriend/data'); sys.exit(0 if p.is_dir() else 1)"
+    CMD python -c "import girlfriend.core.security as s; import girlfriend.services.event_bus as b; import sys; from pathlib import Path; sys.exit(0 if Path('/app/girlfriend/data').is_dir() else 1)"
 
 # xvfb-run provides a virtual framebuffer for Qt without a host GPU session
 ENTRYPOINT ["xvfb-run", "-a", "-s", "-screen", "0", "1920x1080x24"]

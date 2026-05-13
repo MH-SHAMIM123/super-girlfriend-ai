@@ -6,7 +6,6 @@ selection and automatic degradation handled by ``FallbackHandler``.
 from __future__ import annotations
 
 import logging
-import os
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
@@ -15,6 +14,7 @@ from girlfriend.ai_models.fallback_handler import FallbackHandler
 from girlfriend.ai_models.gemini_bridge import GeminiBridge
 from girlfriend.ai_models.local_llm_bridge import LocalLLMBridge
 from girlfriend.ai_models.openai_bridge import OpenAIBridge
+from girlfriend.core.security import SecurityManager
 
 logger = logging.getLogger(__name__)
 
@@ -175,12 +175,13 @@ class ModelRouter:
                 provider = attempt.provider
                 break
 
+        default_user = SecurityManager.get_env("DEFAULT_USER_NAME", default="Shamim") or "Shamim"
         meta = {
             "attempts": [a.__dict__ for a in attempts],
             "policy": {
                 "complex": _is_complex_prompt(user_prompt),
                 "romantic": _is_romantic_prompt(user_prompt),
-                "default_user": os.environ.get("DEFAULT_USER_NAME", "Shamim"),
+                "default_user": default_user,
             },
             "providers": {
                 "local_ready": self._local_ready(),

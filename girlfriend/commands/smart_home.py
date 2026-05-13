@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -19,7 +18,9 @@ logger = logging.getLogger(__name__)
 
 
 def _load_webhook_url(ctx: "CommandContext") -> Optional[str]:
-    direct = (os.environ.get("SMART_HOME_WEBHOOK_URL") or "").strip()
+    from girlfriend.core.security import SecurityManager
+
+    direct = (SecurityManager.get_optional_secret("SMART_HOME_WEBHOOK_URL") or "").strip()
     if direct:
         return direct
     settings_path = ctx.data_dir / "settings.json"

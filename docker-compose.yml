@@ -1,6 +1,6 @@
-# Super Girlfriend — container stack with persistent memory volume
+# Super Girlfriend — container stack aligned with OrchestrationService + EventBus
 # Usage:
-#   cp .env.example .env   # then fill API keys as needed
+#   cp .env.example .env   # then fill API keys as needed (required for bind mount below)
 #   docker compose up --build
 #
 # Ollama on the host (recommended for GPU): set in .env
@@ -34,8 +34,15 @@ services:
       DEFAULT_USER_NAME: ${DEFAULT_USER_NAME:-Shamim}
       PYTHONPATH: /app
       SGF_DEBUG: ${SGF_DEBUG:-0}
+      SGF_DATA_DIR: /app/girlfriend/data
+      # Orchestration rate limit (0 = disabled). Example: 60 turns per minute for API-style abuse protection.
+      SGF_ORCH_RATE_MAX: ${SGF_ORCH_RATE_MAX:-0}
+      SGF_ORCH_RATE_WINDOW_SEC: ${SGF_ORCH_RATE_WINDOW_SEC:-60}
+      SGF_DATABASE_URL: ${SGF_DATABASE_URL:-}
     volumes:
       - supergirlfriend_data:/app/girlfriend/data
+      # Host .env at repo root so ``girlfriend.main._bootstrap_dotenv`` can load the same file in-container.
+      - ./.env:/app/.env:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:

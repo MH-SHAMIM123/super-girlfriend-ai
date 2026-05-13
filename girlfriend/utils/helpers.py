@@ -20,7 +20,6 @@ def runtime_data_dir() -> Path:
     Matches ``MemorySystem`` layout. When running under PyInstaller, defaults to a
     user-writable location unless ``SGF_DATA_DIR`` is set.
     """
-    import os
     import sys
 
     override = os.environ.get("SGF_DATA_DIR", "").strip()

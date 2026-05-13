@@ -5,7 +5,6 @@ OpenAI chat completions bridge with API key validation.
 from __future__ import annotations
 
 import logging
-import os
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -19,11 +18,15 @@ class OpenAIBridge:
     organization: Optional[str] = None
 
     def __post_init__(self) -> None:
-        self.api_key = (self.api_key or os.environ.get("OPENAI_API_KEY") or "").strip()
-        self.organization = (self.organization or os.environ.get("OPENAI_ORG_ID") or None)
+        from girlfriend.core.security import SecurityManager
+
+        self.api_key = (self.api_key or SecurityManager.get_optional_secret("OPENAI_API_KEY") or "").strip()
+        self.organization = (
+            self.organization or SecurityManager.get_optional_secret("OPENAI_ORG_ID") or None
+        )
         if self.organization is not None:
             self.organization = self.organization.strip() or None
-        env_model = (os.environ.get("OPENAI_MODEL") or "").strip()
+        env_model = (SecurityManager.get_env("OPENAI_MODEL") or "").strip()
         if env_model:
             self.model = env_model
         else:

@@ -30,9 +30,13 @@ httpx>=0.27.0,<1.0.0
 
 # Config & async
 python-dotenv>=1.0.0,<2.0.0
+pydantic>=2.0.0,<3.0.0
 
 # Data / ML utilities (used by bridges and vector pipeline)
 numpy>=1.26.0,<3.0.0
+
+# Persistence (ORM; SQLite today, Postgres/MySQL-ready)
+SQLAlchemy>=2.0.0,<3.0.0
 
 # Testing
 pytest>=8.0.0,<9.0.0

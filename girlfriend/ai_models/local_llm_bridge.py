@@ -6,8 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
-import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Optional
 from urllib.parse import urljoin
 
@@ -33,13 +32,19 @@ def _normalize_base(url: str) -> str:
 
 @dataclass
 class LocalLLMBridge:
-    base_url: str = field(
-        default_factory=lambda: os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
-    )
-    model: str = field(default_factory=lambda: os.environ.get("OLLAMA_MODEL", "llama3.2"))
+    base_url: str = "http://127.0.0.1:11434"
+    model: str = "llama3.2"
     timeout_seconds: float = 120.0
 
     def __post_init__(self) -> None:
+        from girlfriend.core.security import SecurityManager
+
+        env_base = (SecurityManager.get_env("OLLAMA_BASE_URL") or "").strip()
+        if env_base:
+            self.base_url = env_base
+        env_model = (SecurityManager.get_env("OLLAMA_MODEL") or "").strip()
+        if env_model:
+            self.model = env_model
         self.base_url = _normalize_base(str(self.base_url))
         self.model = str(self.model or "llama3.2").strip()
         self.timeout_seconds = float(self.timeout_seconds)

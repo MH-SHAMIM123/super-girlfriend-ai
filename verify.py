@@ -31,6 +31,7 @@ def verify_file_layout(errors: list[str], warnings: list[str]) -> None:
         "girlfriend/core/memory_system.py",
         ".env.example",
         ".gitignore",
+        "SYSTEM_SUMMARY.md",
     ]
     for rel in required:
         p = root / rel
@@ -108,6 +109,8 @@ def verify_optional_modules(warnings: list[str]) -> None:
         "cv2",
         "pywhatkit",
         "PIL",
+        "pydantic",
+        "sqlalchemy",
     ]
     for name in optional:
         spec = importlib.util.find_spec(name.replace("-", "_"))
@@ -115,6 +118,23 @@ def verify_optional_modules(warnings: list[str]) -> None:
             warnings.append(f"Optional dependency not installed yet: {name}")
         else:
             print(f"OK  import {name}")
+
+
+def verify_security_module(errors: list[str]) -> None:
+    root = _repo_root()
+    sys.path.insert(0, str(root))
+    try:
+        from girlfriend.core.security import ProcessRateLimiter, SecurityManager
+
+        assert SecurityManager.get_env("___SGF_VERIFY_NONEXISTENT___", default="x") == "x"
+        lim = ProcessRateLimiter(2, 60.0)
+        assert lim.allow() and lim.allow() and not lim.allow()
+        print("OK  girlfriend.core.security (SecurityManager + ProcessRateLimiter)")
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"Security module: {exc}")
+    finally:
+        if str(root) in sys.path:
+            sys.path.remove(str(root))
 
 
 def verify_all() -> bool:
@@ -128,6 +148,8 @@ def verify_all() -> bool:
         verify_syntax(errors)
     if not errors:
         verify_memory_system(errors)
+    if not errors:
+        verify_security_module(errors)
     verify_optional_modules(warnings)
 
     if warnings:

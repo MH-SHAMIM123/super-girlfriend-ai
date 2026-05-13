@@ -5,8 +5,7 @@ Google Gemini bridge with explicit API key validation.
 from __future__ import annotations
 
 import logging
-import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional, Union
 
@@ -15,14 +14,15 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class GeminiBridge:
-    model_name: str = field(
-        default_factory=lambda: os.environ.get("GEMINI_MODEL", "gemini-1.5-flash")
-    )
+    model_name: str = "gemini-1.5-flash"
     api_key: Optional[str] = None
 
     def __post_init__(self) -> None:
-        self.api_key = (self.api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
-        self.model_name = str(self.model_name or "gemini-1.5-flash").strip()
+        from girlfriend.core.security import SecurityManager
+
+        self.api_key = (self.api_key or SecurityManager.get_optional_secret("GEMINI_API_KEY") or "").strip()
+        env_model = (SecurityManager.get_env("GEMINI_MODEL") or "").strip()
+        self.model_name = env_model or str(self.model_name or "gemini-1.5-flash").strip()
 
     def is_configured(self) -> bool:
         return bool(self.api_key)
@@ -124,8 +124,10 @@ class GeminiBridge:
                 "Pillow is required for Gemini vision. Install requirements.txt."
             ) from exc
 
+        from girlfriend.core.security import SecurityManager
+
         vision_model = (
-            os.environ.get("GEMINI_VISION_MODEL") or self.model_name or "gemini-1.5-flash"
+            SecurityManager.get_env("GEMINI_VISION_MODEL") or self.model_name or "gemini-1.5-flash"
         ).strip()
 
         genai.configure(api_key=self.api_key)

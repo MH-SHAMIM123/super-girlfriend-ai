@@ -1,29 +1,35 @@
 """
-Central coordinator wiring voice capture, deterministic commands, memory, and
-multi-model generation together.
+Desktop host: voice I/O plus diagnostics. Conversation logic lives in
+``girlfriend.services.orchestration_service.OrchestrationService``.
 """
 
 from __future__ import annotations
 
 import logging
-import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from girlfriend.ai_models.model_router import ModelRouter, RouterResult
-from girlfriend.commands import girlfriend_emotions
-from girlfriend.core.command_center import CommandCenter, CommandResult
 from girlfriend.core.health_checker import HealthChecker
 from girlfriend.core.memory_system import MemorySystem
 from girlfriend.core.self_learner import SelfLearner
 from girlfriend.core.voice_engine import VoiceEngine
-from girlfriend.plugins.plugin_manager import PluginContext, PluginManager
+from girlfriend.core.command_center import CommandCenter
+from girlfriend.ai_models.model_router import ModelRouter
+from girlfriend.plugins.plugin_manager import PluginManager
+from girlfriend.services.event_bus import EventBus
+from girlfriend.services.orchestration_service import (
+    OrchestrationRequest,
+    OrchestrationResponse,
+    OrchestrationService,
+)
 
 logger = logging.getLogger(__name__)
 
 
 @dataclass
 class OrchestrationResult:
+    """Legacy DTO for callers that still expect a dataclass (e.g. older tests)."""
+
     reply: str
     emotion: str
     source: str
@@ -32,13 +38,23 @@ class OrchestrationResult:
     router_metadata: Optional[dict[str, Any]] = None
 
 
+def _response_to_legacy(resp: OrchestrationResponse) -> OrchestrationResult:
+    return OrchestrationResult(
+        reply=resp.reply,
+        emotion=resp.emotion,
+        source=resp.source,
+        handled_by_command=resp.handled_by_command,
+        router_provider=resp.router_provider,
+        router_metadata=resp.router_metadata,
+    )
+
+
 class AIOrchestrator:
     """
-    End-to-end loop:
-    1. Self-learner feedback utterances short-circuit to reinforcement replies.
-    2. ``CommandCenter`` executes structured automations.
-    3. ``ModelRouter`` handles open-ended chat with provider fallbacks.
-    4. ``MemorySystem`` persists every exchange for continuity.
+    Hosts ``VoiceEngine`` and ``OrchestrationService``.
+
+    ``handle_text`` remains for the voice pipeline and backward compatibility;
+    new UI code should prefer ``orchestration_service.process(...)``.
     """
 
     def __init__(
@@ -51,6 +67,7 @@ class AIOrchestrator:
         learner: Optional[SelfLearner] = None,
         health: Optional[HealthChecker] = None,
         plugin_manager: Optional[PluginManager] = None,
+        event_bus: Optional[EventBus] = None,
         require_wake_word: bool = True,
         on_emotion: Optional[Callable[[str], None]] = None,
         on_tts_start: Optional[Callable[[str], None]] = None,
@@ -67,8 +84,23 @@ class AIOrchestrator:
         self.learner = learner or SelfLearner(self.memory)
         self.health = health or HealthChecker(self.memory)
         self._on_emotion = on_emotion
-        self._handle_lock = threading.RLock()
         self._plugins = plugin_manager
+
+        self._orchestration = OrchestrationService(
+            memory=self.memory,
+            router=self.router,
+            commands=self.commands,
+            learner=self.learner,
+            speak=self._speak_channel_inner,
+            emit_emotion=self._emit_emotion if self._on_emotion else None,
+            plugins=self._plugins,
+            event_bus=event_bus,
+        )
+
+    @property
+    def orchestration_service(self) -> OrchestrationService:
+        """Primary API for typed / HTTP / worker callers."""
+        return self._orchestration
 
     def _emit_emotion(self, emotion: str) -> None:
         if self._on_emotion:
@@ -77,25 +109,29 @@ class AIOrchestrator:
             except Exception as exc:  # noqa: BLE001
                 logger.debug("on_emotion callback failed: %s", exc, exc_info=True)
 
-    def _speak_channel(self) -> Callable[[str], None]:
-        def _inner(msg: str) -> None:
-            cleaned = (msg or "").strip()
-            if not cleaned:
-                return
-            self.voice.speak(cleaned)
-
-        return _inner
+    def _speak_channel_inner(self, msg: str) -> None:
+        cleaned = (msg or "").strip()
+        if not cleaned:
+            return
+        self.voice.speak(cleaned)
 
     def start_voice_pipeline(self) -> None:
-        """Starts TTS worker and background listening routed through ``handle_text``."""
+        """Starts TTS worker and background listening routed through the service."""
         self.voice.start_services()
         self.voice.set_error_handler(
             lambda exc: logger.error("Voice pipeline listener error: %s", exc)
         )
         self.voice.start_background_listening(
-            self.handle_text,
+            self._voice_dispatch,
             on_listener_error=lambda exc: logger.error("Listener error: %s", exc),
         )
+
+    def _voice_dispatch(self, text: str) -> None:
+        """Voice thread: run orchestration (side effects include TTS)."""
+        stripped = text.strip()
+        if not stripped:
+            return
+        self._orchestration.process(OrchestrationRequest(text=stripped))
 
     def stop_voice_pipeline(self) -> None:
         self.voice.stop_background_listening()
@@ -105,110 +141,12 @@ class AIOrchestrator:
         self.voice.shutdown()
 
     def handle_text(self, text: str) -> OrchestrationResult:
+        """Legacy entry point; delegates to ``OrchestrationService``."""
         stripped = text.strip()
         if not stripped:
             return OrchestrationResult("", "neutral", "empty", False)
-
-        with self._handle_lock:
-            return self._handle_text_core(stripped)
-
-    def _handle_text_core(self, stripped: str) -> OrchestrationResult:
-        feedback_reply = self.learner.maybe_handle_feedback_utterance(stripped)
-        if feedback_reply is not None:
-            emotion = girlfriend_emotions.EMOTION_HAPPY
-            if "sorry" in feedback_reply.lower():
-                emotion = girlfriend_emotions.EMOTION_LISTENING
-            self._emit_emotion(emotion)
-            self.memory.add_conversation(stripped, feedback_reply, emotion)
-            self.learner.record_exchange(stripped, feedback_reply)
-            self.voice.speak(feedback_reply)
-            return OrchestrationResult(
-                reply=feedback_reply,
-                emotion=emotion,
-                source="feedback",
-                handled_by_command=True,
-            )
-
-        if self._plugins is not None:
-            ctx = PluginContext(self.memory, self._speak_channel())
-            plugin_hit = self._plugins.process_message(ctx, stripped)
-            if plugin_hit is not None:
-                reply, emotion, module = plugin_hit
-                self._emit_emotion(emotion)
-                self.memory.add_conversation(stripped, reply, emotion)
-                self.learner.record_exchange(stripped, reply)
-                self.voice.speak(reply)
-                return OrchestrationResult(
-                    reply=reply,
-                    emotion=emotion,
-                    source=f"plugin:{module}",
-                    handled_by_command=True,
-                )
-
-        speak_fn = self._speak_channel()
-        cmd: CommandResult = self.commands.dispatch(stripped, speak_fn)
-        if cmd.handled:
-            self._emit_emotion(cmd.emotion)
-            reply_text = cmd.reply.strip() or "Done."
-            self.memory.add_conversation(stripped, reply_text, cmd.emotion)
-            self.learner.record_exchange(stripped, reply_text)
-            self.voice.speak(reply_text)
-            return OrchestrationResult(
-                reply=reply_text,
-                emotion=cmd.emotion,
-                source=cmd.source,
-                handled_by_command=True,
-            )
-
-        tone_hint = self.learner.tone_hint_for_prompt()
-        system_lines = [
-            "You are Super Girlfriend, a warm, witty, PG-13 voice assistant.",
-            f"The user's preferred name is {self.commands.build_context(speak_fn).profile_name}.",
-        ]
-        if tone_hint:
-            system_lines.append(tone_hint)
-        system_prompt = "\n".join(system_lines)
-
-        emotion = girlfriend_emotions.classify_user_message(stripped)
-        self._emit_emotion(emotion)
-
-        try:
-            routed: RouterResult = self.router.generate(
-                stripped,
-                system=system_prompt,
-                temperature=0.72 if emotion == girlfriend_emotions.EMOTION_LOVING else 0.65,
-                max_tokens=900,
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.exception("Model routing failed: %s", exc)
-            fallback = (
-                "I hit a snag talking to the cloud models. "
-                "Double-check your API keys or start Ollama, then try again."
-            )
-            self.memory.add_conversation(stripped, fallback, girlfriend_emotions.EMOTION_SAD)
-            self.learner.record_exchange(stripped, fallback)
-            self.voice.speak(fallback)
-            return OrchestrationResult(
-                reply=fallback,
-                emotion=girlfriend_emotions.EMOTION_SAD,
-                source="llm_error",
-                handled_by_command=False,
-            )
-
-        reply = (routed.text or "").strip()
-        if not reply:
-            reply = "I did not get any text back from the model. Try again or check your API keys."
-        self.memory.add_conversation(stripped, reply, emotion)
-        self.learner.record_exchange(stripped, reply)
-        self.voice.speak(reply)
-        return OrchestrationResult(
-            reply=reply,
-            emotion=emotion,
-            source="llm",
-            handled_by_command=False,
-            router_provider=routed.provider,
-            router_metadata=routed.metadata,
-        )
+        resp = self._orchestration.process(OrchestrationRequest(text=stripped))
+        return _response_to_legacy(resp)
 
     def diagnostics(self) -> dict[str, Any]:
         return self.health.run_all_checks()

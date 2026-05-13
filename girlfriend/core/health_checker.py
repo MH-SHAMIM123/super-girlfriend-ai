@@ -7,7 +7,6 @@ from __future__ import annotations
 import logging
 import os
 import shutil
-import sqlite3
 import sys
 import tempfile
 from dataclasses import dataclass, field
@@ -15,6 +14,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import psutil
+from sqlalchemy.exc import SQLAlchemyError
 
 from girlfriend.core.memory_system import MemorySystem
 
@@ -44,7 +44,7 @@ class HealthChecker:
     def check_database(self) -> dict[str, Any]:
         try:
             report = self.memory.healthcheck()
-        except sqlite3.Error as exc:
+        except (SQLAlchemyError, OSError) as exc:
             return {"ok": False, "detail": str(exc)}
         return report
 

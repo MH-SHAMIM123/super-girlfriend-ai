@@ -80,6 +80,15 @@ def main() -> int:
         "cv2",
         "pywhatkit",
         "pywhatkit.core",
+        "pydantic",
+        "girlfriend.services.orchestration_service",
+        "girlfriend.services.event_bus",
+        "girlfriend.services.events",
+        "sqlalchemy",
+        "sqlalchemy.orm",
+        "sqlalchemy.dialects.sqlite",
+        "girlfriend.core.models",
+        "girlfriend.core.security",
     ]
 
     hi_args: list[str] = []
