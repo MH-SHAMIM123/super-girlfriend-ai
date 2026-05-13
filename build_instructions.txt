@@ -1,0 +1,53 @@
+Super Girlfriend — frozen build instructions (PyInstaller)
+===========================================================
+
+Prerequisites
+-------------
+- Python 3.11+ recommended (match your development interpreter).
+- Install project dependencies::
+
+    pip install -r requirements.txt
+
+Build
+-----
+From the repository root::
+
+    python build_exe.py
+
+Artifacts land under ``dist/SuperGirlfriend/``. On Windows, launch
+``SuperGirlfriend.exe``.
+
+What gets bundled
+-----------------
+- ``girlfriend`` package code resolved from ``girlfriend/main.py``.
+- ``girlfriend/ui/styles.qss`` and ``girlfriend/ui/assets/girl_sprites`` (GIF/PNG avatar).
+- ``girlfriend/data`` JSON sidecars as a read-only template (optional).
+- ``.env`` when present at repo root (otherwise ``.env.example`` is bundled as a template).
+
+Runtime data (SQLite, settings, temp vision JPEG)
+-------------------------------------------------
+Frozen builds do **not** write the SQLite database into the extracted bundle path.
+The app stores writable files under:
+
+- Windows: ``%LOCALAPPDATA%\SuperGirlfriend\data\``
+- macOS: ``~/Library/Application Support/SuperGirlfriend/data/``
+- Linux: ``~/.local/share/supergirlfriend/data/``
+
+Override with environment variable ``SGF_DATA_DIR`` (absolute or home-relative path).
+
+API keys
+--------
+Copy ``.env.example`` to ``.env`` beside the executable **or** rely on OS/user
+environment variables (e.g. ``GEMINI_API_KEY``). The desktop app loads ``.env``
+from the PyInstaller bundle root when present.
+
+WhatsApp automation
+-------------------
+``pywhatkit`` drives a real browser window. Keep the window focused until the
+send completes; first-time WhatsApp Web login must be done manually in that profile.
+
+Troubleshooting imports
+-----------------------
+If the executable fails on import, re-run PyInstaller with extra
+``--hiddenimport`` entries for the missing module, or add
+``--collect-all PyQt6`` (large) for deep Qt plugin pulls.

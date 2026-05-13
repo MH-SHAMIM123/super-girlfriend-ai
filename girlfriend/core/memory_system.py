@@ -17,8 +17,9 @@ from typing import Any, Generator, Iterable, Optional
 
 
 def _default_data_dir() -> Path:
-    base = Path(__file__).resolve().parent.parent / "data"
-    return base
+    from girlfriend.utils.helpers import runtime_data_dir
+
+    return runtime_data_dir()
 
 
 SCHEMA_SQL = """

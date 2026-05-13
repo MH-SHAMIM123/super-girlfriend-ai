@@ -5,6 +5,7 @@ Primary PyQt6 shell: avatar, chat stream, waveform, and threaded orchestration.
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
 from typing import Any, Optional
 
@@ -33,7 +34,16 @@ from girlfriend.utils.config_manager import ConfigManager
 
 logger = logging.getLogger(__name__)
 
-_STYLES_PATH = Path(__file__).resolve().parent / "styles.qss"
+
+def _styles_path() -> Path:
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        bundled = Path(sys._MEIPASS) / "girlfriend" / "ui" / "styles.qss"
+        if bundled.is_file():
+            return bundled
+    return Path(__file__).resolve().parent / "styles.qss"
+
+
+_STYLES_PATH = _styles_path()
 
 
 class _TtsSignals(QObject):

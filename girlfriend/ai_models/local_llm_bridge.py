@@ -11,9 +11,17 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 from urllib.parse import urljoin
 
-import httpx
-
 logger = logging.getLogger(__name__)
+
+
+def _require_httpx():  # noqa: ANN201
+    try:
+        import httpx
+    except ImportError as exc:
+        raise RuntimeError(
+            "The local Ollama bridge requires httpx. Install dependencies: pip install httpx"
+        ) from exc
+    return httpx
 
 
 def _normalize_base(url: str) -> str:
@@ -42,6 +50,7 @@ class LocalLLMBridge:
     def health_check(self) -> dict[str, Any]:
         url = urljoin(self.base_url, "api/tags")
         try:
+            httpx = _require_httpx()
             with httpx.Client(timeout=5.0) as client:
                 resp = client.get(url)
                 resp.raise_for_status()
@@ -85,6 +94,7 @@ class LocalLLMBridge:
             "options": {"temperature": float(temperature), "num_predict": int(max_tokens)},
         }
 
+        httpx = _require_httpx()
         try:
             with httpx.Client(timeout=self.timeout_seconds) as client:
                 resp = client.post(url, json=payload)
@@ -108,7 +118,7 @@ class LocalLLMBridge:
         raise RuntimeError(f"Unexpected Ollama response payload: {json.dumps(data)[:500]}")
 
     @staticmethod
-    def _extract_error_detail(response: httpx.Response) -> str:
+    def _extract_error_detail(response: Any) -> str:
         try:
             body = response.json()
             if isinstance(body, dict) and "error" in body:

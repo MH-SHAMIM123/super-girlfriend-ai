@@ -105,6 +105,9 @@ def verify_optional_modules(warnings: list[str]) -> None:
         "anthropic",
         "chromadb",
         "dotenv",
+        "cv2",
+        "pywhatkit",
+        "PIL",
     ]
     for name in optional:
         spec = importlib.util.find_spec(name.replace("-", "_"))
@@ -139,6 +142,7 @@ def verify_all() -> bool:
         return False
 
     print("\nAll Step 1 verifications passed.")
+    print("ALL VERIFICATIONS PASSED!")
     print("Install full dependencies with setup.bat / setup.sh, then continue Step 2.")
     return True
 

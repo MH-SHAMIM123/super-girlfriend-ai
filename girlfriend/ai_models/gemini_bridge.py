@@ -7,7 +7,8 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from pathlib import Path
+from typing import Any, Optional, Union
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +90,72 @@ class GeminiBridge:
         text = self._extract_text(response)
         if not text:
             raise RuntimeError("Gemini returned an empty response.")
+        return text.strip()
+
+    def describe_scene_from_image(
+        self,
+        image_path: Union[str, Path],
+        *,
+        instruction: Optional[str] = None,
+        temperature: float = 0.55,
+        max_tokens: int = 512,
+    ) -> str:
+        """
+        Vision captioning: sends a local image file to Gemini with a short instruction.
+        """
+        if not self.is_configured():
+            raise RuntimeError("GEMINI_API_KEY is not configured.")
+
+        path = Path(image_path)
+        if not path.is_file():
+            raise RuntimeError(f"Image file not found: {path}")
+
+        try:
+            import google.generativeai as genai  # type: ignore import-not-found
+        except ImportError as exc:
+            raise RuntimeError(
+                "google-generativeai is not installed. Install requirements.txt."
+            ) from exc
+
+        try:
+            from PIL import Image as PILImage  # type: ignore import-not-found
+        except ImportError as exc:
+            raise RuntimeError(
+                "Pillow is required for Gemini vision. Install requirements.txt."
+            ) from exc
+
+        vision_model = (
+            os.environ.get("GEMINI_VISION_MODEL") or self.model_name or "gemini-1.5-flash"
+        ).strip()
+
+        genai.configure(api_key=self.api_key)
+        model = genai.GenerativeModel(vision_model)
+
+        prompt = instruction or (
+            "You are Super Girlfriend's eyes. Describe what you see in the webcam photo: "
+            "the person if visible, clothing colors, lighting, background, and mood. "
+            "Be warm and specific in 2–5 short sentences. If the image is dark or empty, say so."
+        )
+
+        try:
+            pil_image = PILImage.open(path)
+        except OSError as exc:
+            raise RuntimeError(f"Could not read image: {exc}") from exc
+
+        try:
+            response = model.generate_content(
+                [prompt, pil_image],
+                generation_config={
+                    "temperature": float(temperature),
+                    "max_output_tokens": int(max_tokens),
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(f"Gemini vision request failed: {exc}") from exc
+
+        text = self._extract_text(response)
+        if not text:
+            raise RuntimeError("Gemini vision returned an empty response.")
         return text.strip()
 
     @staticmethod

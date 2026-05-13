@@ -13,9 +13,37 @@ def project_root() -> Path:
     return Path(__file__).resolve().parent.parent.parent
 
 
-def package_data_dir() -> Path:
-    """Runtime data directory (SQLite, JSON, logs)."""
+def runtime_data_dir() -> Path:
+    """
+    Writable per-user data directory (SQLite, JSON, logs, temp vision).
+
+    Matches ``MemorySystem`` layout. When running under PyInstaller, defaults to a
+    user-writable location unless ``SGF_DATA_DIR`` is set.
+    """
+    import os
+    import sys
+
+    override = os.environ.get("SGF_DATA_DIR", "").strip()
+    if override:
+        base = Path(override).expanduser().resolve()
+        base.mkdir(parents=True, exist_ok=True)
+        return base
+    if getattr(sys, "frozen", False):
+        if sys.platform.startswith("win"):
+            root = os.environ.get("LOCALAPPDATA") or str(Path.home())
+            base = Path(root) / "SuperGirlfriend" / "data"
+        elif sys.platform == "darwin":
+            base = Path.home() / "Library" / "Application Support" / "SuperGirlfriend" / "data"
+        else:
+            base = Path.home() / ".local" / "share" / "supergirlfriend" / "data"
+        base.mkdir(parents=True, exist_ok=True)
+        return base
     return Path(__file__).resolve().parent.parent / "data"
+
+
+def package_data_dir() -> Path:
+    """Alias for ``runtime_data_dir`` (settings.json, sidecar JSON, etc.)."""
+    return runtime_data_dir()
 
 
 def ensure_dir(path: Path) -> Path:

@@ -1,16 +1,17 @@
 """
-Sprite-based avatar: loads PNGs from ``ui/assets/girl_sprites`` (idle, talking, happy)
-and scales them to fit the left panel while preserving aspect ratio.
+Avatar panel: prefers ``idle.gif`` / ``talking.gif`` via ``QMovie``; falls back to
+PNGs in ``ui/assets/girl_sprites``. Optional ``happy.png`` for upbeat idle states.
 """
 
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
 from typing import Optional
 
 from PyQt6.QtCore import Qt, QSize
-from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPixmap
+from PyQt6.QtGui import QColor, QLinearGradient, QMovie, QPainter, QPixmap
 from PyQt6.QtWidgets import QSizePolicy, QWidget
 
 from girlfriend.commands import girlfriend_emotions as ge
@@ -29,8 +30,16 @@ _HAPPY_EMOTIONS = frozenset(
 )
 
 
+def _sprites_dir() -> Path:
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        alt = Path(sys._MEIPASS) / "girlfriend" / "ui" / "assets" / "girl_sprites"
+        if alt.is_dir():
+            return alt
+    return _SPRITES_DIR
+
+
 def _load_png(name: str) -> QPixmap:
-    path = _SPRITES_DIR / f"{name}.png"
+    path = _sprites_dir() / f"{name}.png"
     if not path.is_file():
         return QPixmap()
     pm = QPixmap(str(path))
@@ -41,9 +50,9 @@ def _load_png(name: str) -> QPixmap:
 
 class GirlfriendAnimationWidget(QWidget):
     """
-    Displays raster sprites from ``girlfriend/ui/assets/girl_sprites/``.
+    Displays ``idle.gif`` / ``talking.gif`` with ``QMovie`` when present, else PNGs.
 
-    While TTS is active, shows ``talking.png`` when present; otherwise ``idle.png``.
+    While TTS is active, shows ``talking.gif`` (or ``talking.png``); otherwise ``idle``.
     When idle, may show ``happy.png`` for upbeat emotions if that file exists.
     """
 
@@ -55,54 +64,91 @@ class GirlfriendAnimationWidget(QWidget):
         self._emotion = ge.EMOTION_NEUTRAL
         self._speaking = False
 
-        self._idle = _load_png("idle")
-        self._talking = _load_png("talking")
-        self._happy = _load_png("happy")
+        self._dir = _sprites_dir()
+        self._movie_idle = QMovie(str(self._dir / "idle.gif"), parent=self)
+        self._movie_talking = QMovie(str(self._dir / "talking.gif"), parent=self)
+        for m in (self._movie_idle, self._movie_talking):
+            m.setCacheMode(QMovie.CacheMode.CacheAll)
+            m.frameChanged.connect(self.update)
 
-        if self._idle.isNull():
+        self._idle_png = _load_png("idle")
+        self._talking_png = _load_png("talking")
+        self._happy_png = _load_png("happy")
+
+        if self._movie_idle.isValid():
+            self._movie_idle.start()
+        elif self._idle_png.isNull():
             logger.warning(
-                "Avatar idle sprite missing or invalid. Add %s",
-                _SPRITES_DIR / "idle.png",
+                "Avatar idle asset missing. Add idle.gif or idle.png under %s",
+                self._dir,
             )
+
+        if self._movie_talking.isValid():
+            self._movie_talking.start()
+            self._movie_talking.setPaused(True)
 
         self._scaled: QPixmap = QPixmap()
         self._cache_w = 0
         self._cache_h = 0
-        self._cache_state = ""
+        self._cache_key = ""
 
     def _sprite_state(self) -> str:
         if self._speaking:
-            return "talk" if not self._talking.isNull() else "idle"
-        if not self._happy.isNull() and self._emotion in _HAPPY_EMOTIONS:
+            return "talk"
+        if not self._happy_png.isNull() and self._emotion in _HAPPY_EMOTIONS:
             return "happy"
         return "idle"
+
+    def _animation_tick(self) -> str:
+        st = self._sprite_state()
+        if st == "talk" and self._movie_talking.isValid():
+            return f"talk:{self._movie_talking.currentFrameNumber()}"
+        if st == "idle" and self._movie_idle.isValid():
+            return f"idle:{self._movie_idle.currentFrameNumber()}"
+        return f"{st}:static"
 
     def _source_pixmap(self) -> QPixmap:
         st = self._sprite_state()
         if st == "talk":
-            return self._talking
+            mv = self._movie_talking
+            if mv.isValid() and not mv.currentPixmap().isNull():
+                return mv.currentPixmap()
+            return self._talking_png
         if st == "happy":
-            return self._happy
-        return self._idle
+            return self._happy_png
+        mv = self._movie_idle
+        if mv.isValid() and not mv.currentPixmap().isNull():
+            return mv.currentPixmap()
+        return self._idle_png
+
+    def _sync_movie_playback(self) -> None:
+        if self._movie_idle.isValid():
+            self._movie_idle.setPaused(self._sprite_state() != "idle")
+        if self._movie_talking.isValid():
+            want_talk = self._sprite_state() == "talk"
+            self._movie_talking.setPaused(not want_talk)
 
     def _invalidate_scale_cache(self) -> None:
         self._scaled = QPixmap()
         self._cache_w = self._cache_h = 0
-        self._cache_state = ""
+        self._cache_key = ""
 
     def set_emotion(self, emotion: str) -> None:
         self._emotion = emotion or ge.EMOTION_NEUTRAL
         self._invalidate_scale_cache()
+        self._sync_movie_playback()
         self.update()
 
     def begin_speaking(self, _text: str) -> None:
         self._speaking = True
         self._invalidate_scale_cache()
+        self._sync_movie_playback()
         self.update()
 
     def end_speaking(self, _text: str) -> None:
         self._speaking = False
         self._invalidate_scale_cache()
+        self._sync_movie_playback()
         self.update()
 
     def resizeEvent(self, event) -> None:
@@ -120,27 +166,30 @@ class GirlfriendAnimationWidget(QWidget):
         grad.setColorAt(1.0, QColor(248, 210, 228))
         painter.fillRect(self.rect(), grad)
 
+        self._sync_movie_playback()
         state = self._sprite_state()
+        tick = self._animation_tick()
         src = self._source_pixmap()
         if src.isNull():
-            src = self._idle
+            src = self._idle_png
         if src.isNull():
             painter.setPen(QColor(90, 40, 70))
             painter.drawText(
                 self.rect(),
                 Qt.AlignmentFlag.AlignCenter,
-                f"Add idle.png to:\n{_SPRITES_DIR}",
+                f"Add idle.gif or idle.png to:\n{self._dir}",
             )
             return
 
-        if self._scaled.isNull() or w != self._cache_w or h != self._cache_h or state != self._cache_state:
+        cache_key = f"{state}:{tick}"
+        if self._scaled.isNull() or w != self._cache_w or h != self._cache_h or cache_key != self._cache_key:
             self._scaled = src.scaled(
                 w,
                 h,
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
-            self._cache_w, self._cache_h, self._cache_state = w, h, state
+            self._cache_w, self._cache_h, self._cache_key = w, h, cache_key
 
         x = max(0, (w - self._scaled.width()) // 2)
         y = max(0, (h - self._scaled.height()) // 2)

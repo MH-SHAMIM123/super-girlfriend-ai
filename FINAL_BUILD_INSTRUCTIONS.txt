@@ -1,0 +1,67 @@
+Super Girlfriend — FINAL BUILD (manual, outside Cursor)
+========================================================
+
+Why run outside the IDE?
+--------------------------
+PyInstaller is CPU- and disk-heavy. Running it inside Cursor’s integrated
+terminal has caused timeouts and system instability on some machines. Use a
+plain **Command Prompt** or **Windows Terminal** window instead.
+
+Do NOT run `build_exe.py` or `pyinstaller` from Cursor for production builds.
+
+Option A — One script (recommended)
+------------------------------------
+1. Close games, VMs, and other heavy apps.
+2. Open **Command Prompt** (not PowerShell required).
+3. Run (adjust drive/path if your clone is elsewhere):
+
+   cd /d F:\CodeSynapse_AI_Tools\SuperGirlFriend
+   deploy_windows.cmd
+
+   The script runs: pip upgrade → requirements → verify.py → build_exe.py
+
+4. When finished, launch:
+
+   dist\SuperGirlfriend\SuperGirlfriend.exe
+
+Option B — Exact commands (same as “force install” request)
+-----------------------------------------------------------
+From repository root in CMD:
+
+   py -3 -m pip install --upgrade pip
+   py -3 -m pip install -r requirements.txt --timeout 1000
+   py -3 verify.py
+
+If `verify.py` reports a missing module:
+
+   py -3 -m pip install <package_name>
+
+Then build (still outside Cursor):
+
+   py -3 build_exe.py
+
+Output
+------
+On Windows, expect:
+
+   <repo>\dist\SuperGirlfriend\SuperGirlfriend.exe
+
+Faster rebuilds (optional)
+---------------------------
+To skip PyInstaller’s `--clean` step (saves time, slightly higher risk of stale
+artifacts), set before `build_exe.py`:
+
+   set SGF_PYI_CLEAN=0
+   py -3 build_exe.py
+
+Runtime data after install
+--------------------------
+The frozen app writes SQLite and settings under `%LOCALAPPDATA%\SuperGirlfriend\data\`
+unless you set `SGF_DATA_DIR`. See `build_instructions.txt` for details.
+
+If the EXE fails to start
+-------------------------
+- Re-run `py -3 verify.py` in the same environment you used to build.
+- If a DLL/import is missing, add `--hiddenimport` entries in `build_exe.py` and
+  rebuild, or consult `build_instructions.txt` (e.g. `--collect-all PyQt6` is
+  large but thorough).

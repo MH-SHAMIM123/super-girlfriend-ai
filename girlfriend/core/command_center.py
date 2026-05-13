@@ -38,6 +38,8 @@ class CommandResult:
 
 
 _HANDLER_MODULE_NAMES: tuple[str, ...] = (
+    # Social first: multi-turn WhatsApp flow must win over generic emotion phrases.
+    "girlfriend.commands.social_media",
     "girlfriend.commands.girlfriend_emotions",
     "girlfriend.commands.custom_learner",
     "girlfriend.commands.system_commands",
@@ -45,7 +47,6 @@ _HANDLER_MODULE_NAMES: tuple[str, ...] = (
     "girlfriend.commands.web_automation",
     "girlfriend.commands.file_manager",
     "girlfriend.commands.media_control",
-    "girlfriend.commands.social_media",
     "girlfriend.commands.smart_home",
 )
 

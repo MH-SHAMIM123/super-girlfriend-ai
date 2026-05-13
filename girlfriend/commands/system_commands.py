@@ -158,6 +158,50 @@ def _lock_screen() -> str:
     return "Session lock requested via loginctl."
 
 
+def _capture_webcam_to_jpeg(out_path: Path) -> tuple[bool, str]:
+    """
+    Grab a single frame from the default webcam and save as JPEG.
+
+    Returns (success, error_message). On success, error_message is empty.
+    """
+    try:
+        import cv2  # type: ignore import-not-found
+    except ImportError as exc:
+        logger.warning("OpenCV import failed: %s", exc)
+        return False, (
+            "OpenCV is not installed, so I cannot use the webcam. "
+            "Run: pip install opencv-python"
+        )
+
+    cap = None
+    try:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        cap = cv2.VideoCapture(0)
+        if not cap.isOpened():
+            return False, (
+                "I could not open your webcam. Plug in a camera, close other apps "
+                "that might be using it, and try again."
+            )
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            return False, (
+                "The webcam opened but I could not read a frame. Try again in a moment."
+            )
+        if not cv2.imwrite(str(out_path), frame):
+            return False, "I read a frame but could not save the image file."
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Webcam capture failed")
+        return False, f"Camera error: {exc}"
+    finally:
+        if cap is not None:
+            try:
+                cap.release()
+            except Exception as release_exc:  # noqa: BLE001
+                logger.debug("VideoCapture release failed: %s", release_exc)
+
+    return True, ""
+
+
 def _take_screenshot(folder: Path) -> str:
     folder.mkdir(parents=True, exist_ok=True)
     stamp = int(time.time())
@@ -454,6 +498,44 @@ def try_handle(ctx: "CommandContext", text: str) -> Optional["CommandResult"]:
         return CommandResult(
             True,
             body,
+            girlfriend_emotions.EMOTION_LISTENING,
+            "system_commands",
+        )
+
+    if re.search(r"\blook at me\b", low):
+        from girlfriend.ai_models.gemini_bridge import GeminiBridge
+
+        out_path = ctx.data_dir / "temp_vision.jpg"
+        ok, err = _capture_webcam_to_jpeg(out_path)
+        if not ok:
+            return CommandResult(
+                True,
+                err,
+                girlfriend_emotions.EMOTION_SAD,
+                "system_commands",
+            )
+        try:
+            bridge = GeminiBridge()
+            description = bridge.describe_scene_from_image(out_path)
+        except RuntimeError as exc:
+            logger.info("Vision description failed: %s", exc)
+            return CommandResult(
+                True,
+                str(exc),
+                girlfriend_emotions.EMOTION_THINKING,
+                "system_commands",
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Unexpected vision error")
+            return CommandResult(
+                True,
+                f"I could not analyze the image: {exc}",
+                girlfriend_emotions.EMOTION_SAD,
+                "system_commands",
+            )
+        return CommandResult(
+            True,
+            description,
             girlfriend_emotions.EMOTION_LISTENING,
             "system_commands",
         )
