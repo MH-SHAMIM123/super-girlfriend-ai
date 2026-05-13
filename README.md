@@ -1,76 +1,104 @@
 # Super Girlfriend
 
-**Super Girlfriend** is a production-grade, multimodal AI companion for Windows, Linux, and containerized environments. She combines wake-word voice control, a threaded PyQt6 interface, a multi-provider model router (Ollama, Gemini, OpenAI, Claude), durable SQLite memory, plugin hooks, and a deterministic command surface for system automation.
+**Super Girlfriend** is a production-oriented, multimodal AI desktop companion for **Windows**, **Linux**, and **containerized** environments. The codebase is structured as a **layered, event-driven application**: typed orchestration, SQLAlchemy persistence, a thread-safe **event bus**, and strict **environment-based configuration**—while preserving a polished PyQt6 experience, wake-word voice control, and multi-provider LLM routing (Ollama, Gemini, OpenAI, Claude).
 
-This repository is engineered for clarity, observability, and safe defaults: API keys are optional (offline-first paths exist), long-running work never blocks the UI thread, and persistence is explicit via `girlfriend/data/`.
-
----
-
-## Features
-
-| Area | Capability |
-|------|------------|
-| **Voice** | Wake phrases, background listening with acoustic ducking during TTS, `pyttsx3` on a dedicated worker thread, SpeechRecognition with Google → Whisper → Sphinx fallbacks. |
-| **Chat UI** | Glass-morphism shell, animated vector avatar (blink, lip-sync, emotion sprites, particles), chat bubbles, live waveform visualization. |
-| **AI routing** | Local Ollama first when healthy; Gemini; complexity-biased OpenAI; romantic/creative Claude bias; structured offline copy if all providers fail. |
-| **Memory** | SQLite schema for profile, conversations, facts, preferences, and custom commands; JSON mirrors for tooling; short-term trim (50 turns). |
-| **Commands** | Natural-language system, app, web, file, media, social, smart-home (HTTP webhook), and girlfriend-mode emotional responses. |
-| **Self-learning** | Reinforcement via “good girl / bad girl” and thumbs signals; persisted `learning_state.json`; tone hints fed back into LLM system prompts. |
-| **Plugins** | Priority-ordered message handlers (examples: Open-Meteo weather, BBC RSS headlines). |
-| **Operations** | Rotating logs, health probes, Docker image with `xvfb-run` for headless Qt, Compose volume for durable `/app/girlfriend/data`. |
+For a **chronological record** of major refactors (Phases A–D), see **[`PROJECT_EVOLUTION_LOG.md`](PROJECT_EVOLUTION_LOG.md)**. For **runtime services and env vars**, see **[`SYSTEM_SUMMARY.md`](SYSTEM_SUMMARY.md)**.
 
 ---
 
-## Architecture
+## System overview
+
+The application separates **presentation**, **orchestration**, **persistence**, and **observability**. User input enters through the UI or the voice pipeline; a single **`OrchestrationService`** turn executes deterministic steps before optional cloud inference; outcomes are published to subscribers via an **`EventBus`** without tying core logic to Qt.
+
+### Architecture (text diagram)
 
 ```
-┌─────────────────────────────────────────────────────────────────────────┐
-│  PyQt6 MainWindow (GUI thread)                                           │
-│  ├── GirlfriendAnimationWidget (SVG, timers, particles)                 │
-│  ├── Chat stream + WaveformWidget                                       │
-│  └── BackgroundTaskRunner (QThreadPool / signals → slots)               │
-└───────────────────────────────┬─────────────────────────────────────┘
-                                │ user text / voice callbacks
-                                ▼
-┌─────────────────────────────────────────────────────────────────────────┐
-│  AIOrchestrator (serialized via RLock for voice + UI concurrency)       │
-│  ├── SelfLearner (feedback short-circuit)                              │
-│  ├── PluginManager (weather / news examples)                           │
-│  ├── CommandCenter → commands/*                                        │
-│  ├── ModelRouter → ai_models/* bridges + FallbackHandler                 │
-│  └── VoiceEngine → Listener / Speaker / WakeWordDetector               │
-└───────────────────────────────┬─────────────────────────────────────┘
-                                │
-                                ▼
-┌─────────────────────────────────────────────────────────────────────────┐
-│  MemorySystem (SQLite + JSON sidecars under girlfriend/data/)           │
-└─────────────────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────────────────────┐
+│  Presentation layer (PyQt6)                                               │
+│  MainWindow · GirlfriendAnimationWidget · chat · waveform · task runner    │
+│       │ uses EventBus + Qt signals (_EventUiBridge) for thread-safe UI      │
+└───────┼────────────────────────────────────────────────────────────────────┘
+        │  OrchestrationRequest (Pydantic)                                    │
+        ▼                                                                     │
+┌────────────────────────────────────────────────────────────────────────────┐
+│  Application host: AIOrchestrator                                         │
+│  VoiceEngine · PluginManager · injects speak / emotion / optional EventBus  │
+└───────┬────────────────────────────────────────────────────────────────────┘
+        │
+        ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│  Service layer: OrchestrationService (transport-agnostic)                   │
+│  SelfLearner → PluginManager → CommandCenter → ModelRouter                    │
+│  RLock-serialized process(); optional ProcessRateLimiter                    │
+│  publishes: MessageReceived, AssistantResponseGenerated, CommandExecuted,   │
+│             EmotionChanged, (SystemHealthAlert reserved)                    │
+└───────┬────────────────────────────────────────────────────────────────────┘
+        │
+        ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│  Persistence: MemorySystem (SQLAlchemy ORM façade)                          │
+│  Default SQLite under runtime data dir; optional SGF_DATABASE_URL           │
+│  JSON sidecars (profile, history, settings) for tooling and legacy readers  │
+└────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Threading model:** UI submits work through `BackgroundTaskRunner`; `VoiceEngine` uses its own executor for STT callbacks; TTS runs on a single dedicated thread inside `Speaker`. Qt signals (`_TtsSignals`, `_EmotionSignals`) marshal TTS and emotion events onto the GUI thread for the avatar.
+**Threading:** Long-running and blocking work is kept off the GUI thread where practical; the event bus may invoke subscribers from worker contexts—**UI-facing subscribers must marshal to the Qt main thread** (as implemented in `MainWindow` via `_EventUiBridge`).
 
 ---
 
-## Installation
+## Core modules
+
+### Event bus
+
+- **Location:** `girlfriend/services/event_bus.py`, event types in `girlfriend/services/events.py`.
+- **Role:** Decoupled **publish/subscribe** bus for domain events (`MessageReceived`, `AssistantResponseGenerated`, `CommandExecuted`, `EmotionChanged`, `SystemHealthAlert`).
+- **Behavior:** Thread-safe delivery; subscriber exceptions are logged and do not cancel other subscribers.
+
+### Service layer
+
+- **Location:** `girlfriend/services/orchestration_service.py`.
+- **Role:** **Single entry point** `process(OrchestrationRequest) -> OrchestrationResponse` for one conversational turn: reinforcement feedback, plugins, natural-language commands, then LLM routing with persistence and speech side effects behind injected callables.
+- **Contracts:** Pydantic models define a stable boundary for future HTTP APIs, workers, or automation without importing PyQt.
+
+### ORM (persistence)
+
+- **Location:** `girlfriend/core/database.py`, `girlfriend/core/models.py`, `girlfriend/core/memory_system.py`.
+- **Role:** **SQLAlchemy** engine and `scoped_session` for multi-threaded desktop use; **`MemorySystem`** exposes the same repository-style API used across commands and plugins.
+- **Deployment:** Default database file lives under the configured data directory (`girlfriend/data` in dev, or `SGF_DATA_DIR` / frozen-install paths). Optional **`SGF_DATABASE_URL`** allows a full SQLAlchemy URL for advanced deployments.
+
+### Security configuration
+
+- **Location:** `girlfriend/core/security.py` — **`SecurityManager`** (environment-only secrets and URLs) and **`ProcessRateLimiter`** (orchestration rate limits via `SGF_ORCH_RATE_MAX` / `SGF_ORCH_RATE_WINDOW_SEC`).
+
+---
+
+## Key features
+
+| Capability | Description |
+|------------|-------------|
+| **Vision (webcam + Gemini)** | Capture path flows through OpenCV (`girlfriend/commands/system_commands.py`); when **Gemini** is configured, scene understanding uses **`GeminiBridge.describe_scene_from_image`** (vision model overridable via `GEMINI_VISION_MODEL`). |
+| **WhatsApp automation** | Browser-based flows via **`pywhatkit`** (`girlfriend/commands/social_media.py`): multi-turn “send to …” drafting, optional saved contacts, and honest limits (no unofficial scraping of WhatsApp Web). |
+| **GIF animation (avatar)** | **`GirlfriendAnimationWidget`** (`girlfriend/ui/girlfriend_animation.py`) prefers **`idle.gif`** / **`talking.gif`** via **`QMovie`**, with PNG sprite fallbacks for emotion and lip-sync. |
+| **Scalability & extensibility** | **Service + DTO** boundary, **event bus** for observers, **ORM** for data growth, **optional rate limiting**, **Docker** with durable data volume, and **plugin entrypoints**—supporting additional UIs, analytics, or headless workers without rewriting the core pipeline. |
+
+Additional capabilities (wake-word voice, multi-provider routing, self-learning tone hints, smart-home webhooks, system/media commands) remain first-class; see command modules under `girlfriend/commands/`.
+
+---
+
+## Quick start
 
 ### Prerequisites
 
-- **Python 3.10+** (3.12 recommended)
-- **Microphone** and speakers for voice mode
-- **Optional:** [Ollama](https://ollama.com) for offline / local LLM routing
+- **Python 3.10+** (3.12 recommended for Docker and CI parity)
+- Microphone and speakers for full voice mode
+- Optional: **[Ollama](https://ollama.com/)** for local LLM routing
 
-### Windows (recommended path)
+### Windows
 
-1. Clone the repository and open a terminal in the project root.
-2. Run **`setup.bat`** — creates `.venv`, installs `requirements.txt`, and prepares `girlfriend/data/`.
-3. Copy **`.env.example`** to **`.env`** and fill in any cloud keys you plan to use.
-4. Start the app with **`run.bat`** (or `python -m girlfriend` inside the activated venv).
-
-Optional local models (host Ollama):
-
-```bat
-install_models.bat
-```
+1. Clone the repository; open a terminal at the repo root.
+2. Run **`setup.bat`** (creates `.venv`, installs `requirements.txt`, prepares data paths).
+3. Copy **`.env.example`** → **`.env`** and set any provider keys you need.
+4. Launch with **`run.bat`** or `python -m girlfriend` (with the venv activated).
 
 ### Linux / macOS
 
@@ -81,16 +109,6 @@ cp .env.example .env
 ./run.sh
 ```
 
-### Docker
-
-```bash
-cp .env.example .env
-docker compose up --build
-```
-
-- **Persistent memory:** the named volume `supergirlfriend_data` mounts at `/app/girlfriend/data` inside the container.
-- **Ollama on the host:** set `OLLAMA_BASE_URL=http://host.docker.internal:11434` in `.env` (Compose already adds `extra_hosts: host.docker.internal:host-gateway` for Linux Docker 20.10+).
-
 ### Verification
 
 ```bash
@@ -99,163 +117,134 @@ python verify.py
 
 ---
 
-## Voice commands (reference)
+## Build and deployment
 
-Wake phrases include **“Super Girlfriend”**, **“Hey Girlfriend”**, and variants (see `WakeWordDetector`). After the wake phrase, speak naturally; the command center matches patterns below.
+### Windows manual production build (`deploy_windows.cmd`)
 
-### Personal profile
+From **Explorer** (double-click) or **CMD** at the repository root (the script `cd`s to its own folder):
 
-| Example utterance | Action |
-|-------------------|--------|
-| My name is … | Saves name to SQLite profile |
-| What is my name? | Reads stored name |
-| Remember my birthday is … | Stores birthday |
-| When is my birthday? | Retrieves birthday |
-| I am … years old | Stores age |
-| My favorite color is … | Saves color preference |
-| I love … (hobby) | Stores hobby fact (not “I love you”) |
-| Tell me something about me | Recalls stored profile / facts |
+1. Upgrades **pip** and installs **`requirements.txt`** (with an extended timeout for large wheels).
+2. Runs **`verify.py`**.
+3. Runs **`build_exe.py`** (PyInstaller; high CPU/RAM—close heavy apps first).
 
-### Girlfriend mode (emotional)
+**Output:** `dist\SuperGirlfriend\SuperGirlfriend.exe` (onedir layout).  
+Set **`SGF_PYI_CLEAN=0`** before running the script to skip PyInstaller `--clean` for faster iterative rebuilds.
 
-| Example | Response style |
-|---------|----------------|
-| How are you feeling? | Mood narration |
-| I love you | Affectionate reply + particles |
-| I missed you | Warm reassurance |
-| You look beautiful today | Blush-style reply |
-| Give me a hug | Comforting reply |
-| Sing me a song | Short playful lyric |
-| Tell me a bedtime story | Gentle micro-story |
-| What do you think about me? | Positive recall |
-| Are you angry at me? | Reassurance |
-| Make me happy | Light humor |
+Equivalent manual steps:
 
-### Learning custom phrases
+```bat
+py -3 -m pip install -r requirements.txt
+py -3 verify.py
+py -3 build_exe.py
+```
 
-| Example | Action |
-|---------|--------|
-| Learn: when I say … you do … | Stores trigger + action (`say:`, `open:`, `launch:`, `notify:`) |
-| What happens when I say … | Recalls mapping |
-| Forget the command … | Deletes mapping |
-| Show all my custom commands | Lists triggers |
-| Reset my commands | Confirms; say **reset my commands now** to clear |
+Frozen installs write user data under **`runtime_data_dir()`** / **`SGF_DATA_DIR`**, not inside the read-only bundle. See **`FINAL_BUILD_INSTRUCTIONS.txt`** and **`build_instructions.txt`** for hidden-import and platform notes.
 
-### System
+### Docker
 
-| Example | Action |
-|---------|--------|
-| Open … / Close … | Launches or terminates apps (OS-specific) |
-| Take a screenshot | Saves PNG under `girlfriend/data/screenshots/` |
-| Lock my computer | OS lock / suspend session |
-| What time is it? | Speaks local time |
-| Set a timer for … | Spoken timer via background thread |
-| Remind me in … to … | Delayed reminder |
-| Remind me at … to … | Clock-based reminder (parseable time) |
-| Read my notifications | Windows: recent Application log excerpt via `wevtutil` (see in-app copy) |
-| Volume up / down / mute | OS media / volume integration |
+```bash
+cp .env.example .env
+docker compose up --build
+```
 
-### Web & media
+- **Stateful data:** named volume **`supergirlfriend_data`** → **`/app/girlfriend/data`** (SQLite, JSON mirrors, logs, vectors).
+- **Secrets file:** Compose bind-mounts **`./.env`** to **`/app/.env`** (create `.env` before first `up` so the mount exists).
+- **Host Ollama:** set **`OLLAMA_BASE_URL=http://host.docker.internal:11434`** in `.env`; Compose adds **`extra_hosts`** for Linux Docker 20.10+.
 
-| Example | Action |
-|---------|--------|
-| Search Google for … | Opens browser search |
-| Open YouTube / Play … on YouTube | Browser navigation |
-| What’s the news today? | Headlines (RSS) |
-| Weather in … | Open-Meteo (no API key) |
-| What is …? | Opens search |
-| Play / Pause / Next / Previous | Global media keys where supported |
-
-### Files & smart home
-
-| Example | Action |
-|---------|--------|
-| Open my downloads / documents | Opens user folders |
-| Open folder … | Opens path |
-| Create folder … | Creates directory |
-| List files in … | Directory listing (capped) |
-| Turn on/off the lights | POST JSON to `SMART_HOME_WEBHOOK_URL` or `settings.json` webhook |
-| Smart home … | Sends `{ "scene": "...", "source": "super_girlfriend" }` |
-
-### Social (browser-first)
-
-| Example | Action |
-|---------|--------|
-| Send WhatsApp to … | Opens WhatsApp Web / `wa.me` when digits detected |
-| Read my WhatsApp messages | Opens web client (no third-party scraping) |
-| Post on Facebook: … | Opens share dialog |
-| Check Facebook notifications | Opens notifications URL |
+Image details: **`Dockerfile`** (Python 3.12, Qt runtime libs, **`xvfb-run`** for headless Qt), **`SGF_DATA_DIR`** defaulted for in-container paths.
 
 ---
 
-## How self-learning works
+## Extensibility (plugins without breaking the core)
 
-1. **Reinforcement phrases:** standalone utterances matching word-boundary patterns for **good girl**, **bad girl**, **thumbs up/down**, or emoji equivalents, are interpreted as feedback on the *last* assistant reply.
-2. **Persistence:** counts and short notes append to `girlfriend/data/learning_state.json`; `user_facts` records a coarse `feedback_tone` (`positive` / `cautious`) for downstream prompting.
-3. **Prompt shaping:** `SelfLearner.tone_hint_for_prompt()` injects a concise behavioral hint into the LLM system prompt so responses drift gently toward observed preferences—without overwriting your explicit commands or SQLite facts.
+Plugins are **optional message handlers** registered on **`PluginManager`** (`girlfriend/plugins/plugin_manager.py`). They run **after** self-learning feedback and **before** the command center and LLM, and return **`None`** if they do not own the utterance.
 
-This is **not** unsupervised model fine-tuning; it is **transparent, reversible conditioning** layered on top of routed inference.
+**How to add a plugin safely**
+
+1. Implement a function **`(ctx: PluginContext, text: str) -> Optional[Tuple[str, str]]`** returning **`(reply, emotion)`** or **`None`**.
+2. Expose a module-level **`register(manager: PluginManager) -> None`** that calls **`manager.register_message_handler(priority, handler)`** (lower **priority** numbers run first).
+3. Load with **`PluginManager.load_entrypoint("your.package.module")`** from composition root (e.g. alongside **`load_builtin_examples()`** in `MainWindow`), or register handlers in tests without touching core orchestration code.
+
+**Rules of thumb**
+
+- Do **not** import PyQt from plugin logic if the handler may run off the UI thread; use **`ctx.speak`** and **`ctx.memory`** only as provided.
+- Swallow or log your own failures; the manager already catches exceptions per handler.
+- Prefer **narrow triggers** so you do not starve **`CommandCenter`** or the LLM path.
+
+Built-in examples: **`girlfriend.plugins.examples.weather_plugin`**, **`girlfriend.plugins.examples.news_plugin`**.
 
 ---
 
 ## Environment variables
 
+Secrets and integration endpoints are read from the **process environment** (and optionally **`.env`** via `python-dotenv` in `girlfriend.main` / router bootstrap). See **`.env.example`** and **`SYSTEM_SUMMARY.md`** for the full list.
+
 | Variable | Purpose |
 |----------|---------|
-| `GEMINI_API_KEY` | Google Generative AI (Gemini) |
-| `GEMINI_MODEL` | Gemini model id (default `gemini-1.5-flash`) |
-| `OPENAI_API_KEY` | OpenAI API |
-| `OPENAI_MODEL` | Chat model id (default `gpt-4o-mini`) |
-| `OPENAI_ORG_ID` | Optional OpenAI organization |
-| `ANTHROPIC_API_KEY` | Anthropic Claude |
-| `ANTHROPIC_MODEL` | Claude model id |
-| `OLLAMA_BASE_URL` | Ollama HTTP base (default `http://127.0.0.1:11434`) |
-| `OLLAMA_MODEL` | Tag to pull / run (e.g. `llama3.2`) |
-| `HUGGINGFACE_API_TOKEN` | Reserved for Hugging Face–based fallbacks / tooling |
-| `SMART_HOME_WEBHOOK_URL` | JSON POST target for home automations |
-| `DEFAULT_USER_NAME` | Seed display name for first-run profile (default **Shamim**) |
-| `SGF_DEBUG` | Set to `1` / `true` for verbose logging |
-
-Copy **`.env.example`** to **`.env`** and populate only what you need; the app remains usable in offline / degraded modes when keys are absent.
+| `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_VISION_MODEL` | Google Generative AI + optional vision override |
+| `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_ORG_ID` | OpenAI |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | Anthropic Claude |
+| `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | Local Ollama |
+| `HUGGINGFACE_API_TOKEN` | Reserved for HF tooling / fallbacks |
+| `SMART_HOME_WEBHOOK_URL` | JSON POST for home automation scenes |
+| `DEFAULT_USER_NAME` | First-run profile seed |
+| `SGF_DATA_DIR` | Writable data root (DB, JSON, logs) |
+| `SGF_DATABASE_URL` | Optional full SQLAlchemy database URL |
+| `SGF_ORCH_RATE_MAX`, `SGF_ORCH_RATE_WINDOW_SEC` | Orchestration rate limit (0 = disabled) |
+| `SGF_DEBUG` | Verbose logging when set to `1` / `true` |
 
 ---
 
-## Security & safety
+## Voice and commands (reference)
 
-- **Custom command actions** are sandboxed to prefixes `say:`, `open:`, `launch:`, and `notify:` only.
-- **Webhook automations** should point to *your* trusted bridge; never commit live secrets.
-- **Docker** runs the GUI under `xvfb-run` for portability; do not expose unrelated ports without a threat model.
+Wake phrases include **“Super Girlfriend”**, **“Hey Girlfriend”**, and variants (see `WakeWordDetector`). After wake, speak naturally; **`CommandCenter`** dispatches to modules under `girlfriend/commands/` (profile, girlfriend mode, custom learner, system, apps, web, files, media, smart home, social).
+
+**Examples:** profile updates (“My name is …”), custom phrases (“Learn: when I say … you do …”), system (“Take a screenshot”), web (“Weather in …”), smart home (“Turn on the lights”), social (“Send WhatsApp to …”).  
+For a fuller utterance table, refer to the previous internal runbooks or expand this README in your fork as needed.
+
+---
+
+## Security and safety
+
+- **Custom command actions** are constrained to approved prefixes (`say:`, `open:`, `launch:`, `notify:`).
+- **Webhooks** must target infrastructure **you** control; never commit live secrets.
+- **Docker:** do not expose the container broadly without a threat model; the stack targets trusted desktops and private networks.
+- **Secrets:** use **`SecurityManager`** / environment variables only—no API keys in source.
 
 ---
 
 ## Troubleshooting
 
 | Symptom | Check |
-|---------|------|
-| `PyQt6` import errors | Re-run `pip install -r requirements.txt` inside the project venv. |
-| No microphone | OS privacy permissions; `python verify.py` for diagnostics. |
-| Ollama never selected | Ensure `ollama serve` is running and `OLLAMA_MODEL` is pulled. |
-| Empty Gemini / OpenAI replies | Keys, quotas, and model availability in provider dashboards. |
-| Docker healthcheck failing | Ensure the `supergirlfriend_data` volume mounted and `/app/girlfriend/data` exists. |
+|---------|--------|
+| PyQt6 import errors | `pip install -r requirements.txt` inside the project venv |
+| No microphone | OS privacy settings; `python verify.py` |
+| Ollama never selected | `ollama serve` running; model pulled; `OLLAMA_BASE_URL` reachable |
+| Empty cloud replies | Keys, quotas, model availability in provider dashboards |
+| Docker healthcheck / data | Volume mounted; `/app/girlfriend/data` exists; `.env` present if using bind mount |
+| WhatsApp send fails | `pywhatkit` installed; browser automation permissions |
 
 ---
 
-## Repository layout (high level)
+## Repository layout
 
-- `girlfriend/core/` — orchestration, voice, memory, health, learning  
-- `girlfriend/ai_models/` — provider bridges and router  
-- `girlfriend/commands/` — deterministic NL commands  
-- `girlfriend/ui/` — PyQt6 shell, avatar, styles  
-- `girlfriend/plugins/` — plugin manager + examples  
-- `girlfriend/utils/` — logging, config, helpers, Qt task runner  
-- `girlfriend/data/` — runtime database, JSON, logs (gitignored where appropriate)
-
----
-
-## License & ownership
-
-Copyright © Code Synapse Technology LTD. All rights reserved unless otherwise stated in a separate `LICENSE` file added by your organization.
+| Path | Role |
+|------|------|
+| `girlfriend/services/` | Orchestration service, event bus, domain events |
+| `girlfriend/core/` | Host orchestrator, voice, memory, DB, security, health, learning |
+| `girlfriend/ai_models/` | Provider bridges, router, fallback handler |
+| `girlfriend/commands/` | Natural-language command handlers |
+| `girlfriend/ui/` | PyQt6 shell, avatar, styles |
+| `girlfriend/plugins/` | Plugin manager and examples |
+| `girlfriend/utils/` | Config, logging, helpers, background tasks |
+| `girlfriend/data/` | Runtime DB and JSON (gitignored where appropriate) |
 
 ---
 
-**Super Girlfriend** is built for serious daily use: observable behavior, explicit persistence, and a UI that stays responsive while she thinks, speaks, and remembers.
+## License and ownership
+
+Copyright © Code Synapse Technology LTD. All rights reserved unless otherwise stated in a separate **`LICENSE`** file provided by your organization.
+
+---
+
+**Super Girlfriend** is built for **daily use** with explicit persistence, observable events, and a UI that stays responsive while she listens, reasons, and remembers.
