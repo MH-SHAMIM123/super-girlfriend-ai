@@ -36,6 +36,7 @@ class VoiceEngine:
         language: str = "en-US",
         tts_rate: int = 178,
         tts_volume: float = 0.95,
+        enable_microphone: bool = True,
         on_tts_start: Optional[Callable[[str], None]] = None,
         on_tts_done: Optional[Callable[[str], None]] = None,
     ) -> None:
@@ -49,10 +50,12 @@ class VoiceEngine:
             on_start=on_tts_start,
             on_done=on_tts_done,
         )
-        self.listener = VoiceListener(
-            should_duck=self.speaker.is_speaking,
-            language=language,
-        )
+        self.listener: Optional[VoiceListener] = None
+        if enable_microphone:
+            self.listener = VoiceListener(
+                should_duck=self.speaker.is_speaking,
+                language=language,
+            )
 
         self._executor = ThreadPoolExecutor(
             max_workers=2,
@@ -61,6 +64,8 @@ class VoiceEngine:
         self._error_handler: Optional[Callable[[Exception], None]] = None
 
     def calibrate_mic(self, seconds: float = 1.0) -> None:
+        if self.listener is None:
+            return
         self.listener.adjust_for_ambient_noise(duration=seconds)
 
     def speak(self, text: str, *, interrupt: bool = False) -> None:
@@ -83,6 +88,8 @@ class VoiceEngine:
         return self.wake_detector.extract_command(text)
 
     def listen_once(self, timeout: float = 8.0) -> str:
+        if self.listener is None:
+            return ""
         return self.listener.listen_once(timeout=timeout)
 
     def start_background_listening(
@@ -106,6 +113,9 @@ class VoiceEngine:
                 return
             self._executor.submit(self._safe_dispatch, command, on_command_text)
 
+        if self.listener is None:
+            logger.debug("Microphone disabled; skipping background listening.")
+            return
         self.listener.start_background(
             on_phrase=_route_phrase,
             on_error=on_listener_error,
@@ -127,7 +137,8 @@ class VoiceEngine:
                     logger.debug("error_handler failed: %s", inner, exc_info=True)
 
     def stop_background_listening(self) -> None:
-        self.listener.stop_background()
+        if self.listener is not None:
+            self.listener.stop_background()
 
     def set_error_handler(self, handler: Optional[Callable[[Exception], None]]) -> None:
         self._error_handler = handler

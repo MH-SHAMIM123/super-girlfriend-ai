@@ -125,6 +125,7 @@ class MainWindow(QMainWindow):
 
         self._orchestrator = AIOrchestrator(
             require_wake_word=self._config.get_bool("require_wake_word", True),
+            voice_enabled=self._config.get_bool("voice_enabled", True),
             plugin_manager=self._plugins,
             event_bus=self._event_bus,
             on_emotion=None,

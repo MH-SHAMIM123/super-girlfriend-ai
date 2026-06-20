@@ -62,9 +62,10 @@ class VoiceListener:
 
         try:
             self._microphone = sr.Microphone()
-        except OSError as exc:
+        except (OSError, AttributeError) as exc:
             raise RuntimeError(
-                "No microphone found or microphone permissions denied."
+                "Microphone unavailable. Install PyAudio (requires MSVC Build Tools on "
+                "Windows) or launch with --no-voice."
             ) from exc
 
         with self._microphone as source:

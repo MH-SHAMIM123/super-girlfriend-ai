@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QWidget
 
 
 class ChatBubbleWidget(QWidget):
-    """Rounded bubble: user on the left, assistant (AI) on the right."""
+    """Rounded bubble: user on the right, assistant (AI) on the left."""
 
     def __init__(
         self,
@@ -33,25 +33,27 @@ class ChatBubbleWidget(QWidget):
         row = QHBoxLayout(self)
         row.setContentsMargins(6, 4, 6, 4)
         if role == "user":
-            row.addWidget(self._label, 0, Qt.AlignmentFlag.AlignLeft)
-            row.addStretch(1)
-        else:
             row.addStretch(1)
             row.addWidget(self._label, 0, Qt.AlignmentFlag.AlignRight)
+        else:
+            row.addWidget(self._label, 0, Qt.AlignmentFlag.AlignLeft)
+            row.addStretch(1)
 
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
     def _apply_palette(self) -> None:
         if self._role == "user":
             self._label.setStyleSheet(
-                "color: #f3e8ff; background-color: rgba(120, 60, 200, 0.55); "
+                "color: #f3e8ff; background: qlineargradient(x1:0 y1:0, x2:1 y2:1, "
+                "stop:0 #7c3aed, stop:1 #a855f7); "
                 "border-radius: 18px; border: 1px solid rgba(255,255,255,0.18); "
                 "padding: 10px 14px;"
             )
         else:
             self._label.setStyleSheet(
-                "color: #2b0a1f; background-color: rgba(255, 182, 220, 0.92); "
-                "border-radius: 18px; border: 1px solid rgba(255,255,255,0.35); "
+                "color: #1a0a1e; background: qlineargradient(x1:0 y1:0, x2:1 y2:1, "
+                "stop:0 rgba(255, 200, 230, 0.95), stop:1 rgba(230, 180, 250, 0.85)); "
+                "border-radius: 18px; border: 1px solid rgba(255,255,255,0.40); "
                 "padding: 10px 14px;"
             )
 

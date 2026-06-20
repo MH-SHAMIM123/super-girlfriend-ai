@@ -269,6 +269,12 @@ class OrchestrationService:
         reply = (routed.text or "").strip()
         if not reply:
             reply = "I did not get any text back from the model. Try again or check your API keys."
+        logger.info(
+            "LLM response via provider=%s emotion=%s chars=%d",
+            routed.provider,
+            emotion,
+            len(reply),
+        )
         self._memory.add_conversation(stripped, reply, emotion)
         self._learner.record_exchange(stripped, reply)
         self._speak_safe(reply)

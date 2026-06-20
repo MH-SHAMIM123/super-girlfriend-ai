@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class GeminiBridge:
-    model_name: str = "gemini-1.5-flash"
+    model_name: str = "gemini-2.5-flash"
     api_key: Optional[str] = None
 
     def __post_init__(self) -> None:
@@ -22,7 +22,7 @@ class GeminiBridge:
 
         self.api_key = (self.api_key or SecurityManager.get_optional_secret("GEMINI_API_KEY") or "").strip()
         env_model = (SecurityManager.get_env("GEMINI_MODEL") or "").strip()
-        self.model_name = env_model or str(self.model_name or "gemini-1.5-flash").strip()
+        self.model_name = env_model or str(self.model_name or "gemini-2.5-flash").strip()
 
     def is_configured(self) -> bool:
         return bool(self.api_key)
@@ -127,7 +127,7 @@ class GeminiBridge:
         from girlfriend.core.security import SecurityManager
 
         vision_model = (
-            SecurityManager.get_env("GEMINI_VISION_MODEL") or self.model_name or "gemini-1.5-flash"
+            SecurityManager.get_env("GEMINI_VISION_MODEL") or self.model_name or "gemini-2.5-flash"
         ).strip()
 
         genai.configure(api_key=self.api_key)

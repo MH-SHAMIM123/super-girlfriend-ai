@@ -69,14 +69,17 @@ class AIOrchestrator:
         plugin_manager: Optional[PluginManager] = None,
         event_bus: Optional[EventBus] = None,
         require_wake_word: bool = True,
+        voice_enabled: bool = True,
         on_emotion: Optional[Callable[[str], None]] = None,
         on_tts_start: Optional[Callable[[str], None]] = None,
         on_tts_done: Optional[Callable[[str], None]] = None,
     ) -> None:
         self.memory = memory or MemorySystem()
         self.router = router or ModelRouter()
+        self._voice_enabled = bool(voice_enabled)
         self.voice = voice or VoiceEngine(
             require_wake_word=require_wake_word,
+            enable_microphone=voice_enabled,
             on_tts_start=on_tts_start,
             on_tts_done=on_tts_done,
         )
@@ -111,7 +114,7 @@ class AIOrchestrator:
 
     def _speak_channel_inner(self, msg: str) -> None:
         cleaned = (msg or "").strip()
-        if not cleaned:
+        if not cleaned or not self._voice_enabled:
             return
         self.voice.speak(cleaned)
 
