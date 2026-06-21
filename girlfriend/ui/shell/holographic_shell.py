@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QMessageBox,
     QSizePolicy,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -47,12 +48,13 @@ from girlfriend.ui.shell.holographic.components import (
     DiagnosticsWidget,
     ModuleRegistryDialog,
     NetworkTelemetryWidget,
+    NeonSpeechWaveformWidget,
     TelemetryGlobeWidget,
 )
 from girlfriend.ui.shell.holographic.items import (
     HudHeaderFrameItem,
     LayoutDebugOverlayItem,
-    RadarHudItem,
+    RadarScanWidget,
     ScanlineOverlayItem,
 )
 from girlfriend.ui.shell.holographic.layout_spec import (
@@ -166,15 +168,18 @@ class HolographicShell(FramelessMainWindow):
         self._config = config or ConfigManager()
         self._layout = LayoutSpec.default()
         self.hud_amber_mode = False
-        self._radar_item: RadarHudItem | None = None
         self._data_stream: DataStreamWidget | None = None
         self._deck_glass: CommandDeckGlassPanel | None = None
+        self._speech_waveform: NeonSpeechWaveformWidget | None = None
         self._slot_proxies: dict[str, QGraphicsProxyWidget] = {}
         self._slot_items: dict[str, Any] = {}
         self._relayout_timer = QTimer(self)
         self._relayout_timer.setSingleShot(True)
         self._relayout_timer.setInterval(50)
         self._relayout_timer.timeout.connect(self._on_relayout_debounced)
+        self._waveform_timer = QTimer(self)
+        self._waveform_timer.timeout.connect(self._poll_speech_level)
+        self._waveform_timer.start(33)
 
         win_w = self._config.get_int("window_width", DESIGN_W)
         win_h = self._config.get_int("window_height", DESIGN_H)
@@ -255,6 +260,12 @@ class HolographicShell(FramelessMainWindow):
         vp = self.view.viewport()
         return max(1, vp.width()), max(1, vp.height())
 
+    def _poll_speech_level(self) -> None:
+        if self._speech_waveform is None:
+            return
+        speaker = self._bootstrap.orchestrator.voice.speaker
+        self._speech_waveform.set_level(speaker.output_level())
+
     def _recompute_layout(self) -> LayoutSpec:
         spec = build_layout(DESIGN_W, DESIGN_H, compression=1.0)
         if env_flag("SGF_DEBUG"):
@@ -286,6 +297,7 @@ class HolographicShell(FramelessMainWindow):
         self._apply_rect_to_proxy("data_stream", spec.data_stream)
         self._apply_rect_to_proxy("avatar", spec.avatar)
         self._apply_rect_to_proxy("telemetry_globe", spec.telemetry_globe)
+        self._apply_rect_to_proxy("radar", spec.radar)
         self._apply_rect_to_proxy("system_status", spec.system_status)
         self._apply_rect_to_proxy("network", spec.network)
         self._apply_rect_to_proxy("diagnostics", spec.diagnostics)
@@ -308,11 +320,6 @@ class HolographicShell(FramelessMainWindow):
             self._apply_rect_to_proxy(f"command_row1_{i}", rect)
         for i, rect in enumerate(spec.command_row2):
             self._apply_rect_to_proxy(f"command_row2_{i}", rect)
-
-        radar = self._slot_items.get("radar")
-        if isinstance(radar, RadarHudItem):
-            radar.setPos(spec.radar.x, spec.radar.y)
-            radar.resize_item(spec.radar.w, spec.radar.h)
 
         self._apply_header_font_scale()
 
@@ -354,8 +361,6 @@ class HolographicShell(FramelessMainWindow):
         self.scene.invalidate(rect)
         for item in self.scene.items():
             item.update()
-        if self._radar_item is not None:
-            self._radar_item.update()
         self.view.viewport().update()
         self.view.repaint()
 
@@ -493,14 +498,27 @@ class HolographicShell(FramelessMainWindow):
         if isinstance(avatar_module, AvatarModule):
             self._relay.bind(*avatar_module.tts_callbacks())
             hero = avatar_module.create_hero_widget(None, proxy_mode=True)
+            self._speech_waveform = NeonSpeechWaveformWidget()
+            avatar_container = QWidget()
+            avatar_container.setStyleSheet("background: transparent;")
+            avatar_layout = QVBoxLayout(avatar_container)
+            avatar_layout.setContentsMargins(0, 0, 0, 0)
+            avatar_layout.setSpacing(2)
+            avatar_layout.addWidget(hero, 1)
+            avatar_layout.addWidget(self._speech_waveform, 0)
             avatar_panel = BeveledNeonPanel("CENTRAL VISUALISER", border_color=QColor("#FF00FF"))
-            avatar_panel.set_body_widget(hero)
+            avatar_panel.set_body_widget(avatar_container)
             self._place_neon_panel(avatar_panel, spec.avatar, z=Z_HUD, slot="avatar")
 
         globe_panel = BeveledNeonPanel("TELEMETRY GLOBE", border_color=QColor("#00F3FF"))
         globe_widget = TelemetryGlobeWidget(globe_panel)
         globe_panel.set_body_widget(globe_widget)
         self._place_neon_panel(globe_panel, spec.telemetry_globe, z=Z_HUD, slot="telemetry_globe")
+
+        radar_widget = RadarScanWidget()
+        radar_panel = BeveledNeonPanel("RADAR SCAN", border_color=QColor("#00F3FF"))
+        radar_panel.set_body_widget(radar_widget)
+        self._place_neon_panel(radar_panel, spec.radar, z=Z_HUD, slot="radar")
 
         sys_panel = BeveledNeonPanel("SYSTEM STATUS", border_color=QColor("#00F3FF"))
         self.sys_telemetry = CpuRamTelemetryWidget(sys_panel)
@@ -519,9 +537,6 @@ class HolographicShell(FramelessMainWindow):
 
         self._add_command_deck()
         self._add_footer_bar()
-
-        self._radar_item = RadarHudItem(spec.radar.w, spec.radar.h)
-        self._place_item(self._radar_item, spec.radar, z=Z_HUD, slot="radar")
 
         scanline = ScanlineOverlayItem(DESIGN_W, DESIGN_H)
         scanline.setZValue(Z_SCANLINE)
@@ -553,7 +568,7 @@ class HolographicShell(FramelessMainWindow):
         for i, (rect, (label, handler, color)) in enumerate(
             zip(self._layout.command_row1, row1_actions)
         ):
-            btn = BeveledButton(label, accent_color=color)
+            btn = BeveledButton(label, accent_color=color, glitch_hover=True)
             btn.clicked.connect(handler)
             self._place_widget(btn, rect, z=Z_COMMAND_DECK, slot=f"command_row1_{i}")
 
@@ -565,7 +580,7 @@ class HolographicShell(FramelessMainWindow):
         for i, (rect, (label, handler, color)) in enumerate(
             zip(self._layout.command_row2, row2_actions)
         ):
-            btn = BeveledButton(label, accent_color=color)
+            btn = BeveledButton(label, accent_color=color, glitch_hover=True)
             btn.clicked.connect(handler)
             self._place_widget(btn, rect, z=Z_COMMAND_DECK, slot=f"command_row2_{i}")
 
@@ -794,6 +809,7 @@ class HolographicShell(FramelessMainWindow):
     def closeEvent(self, event) -> None:
         if hasattr(self.scene, "_timer"):
             self.scene._timer.stop()
+        self._waveform_timer.stop()
         self._bootstrap.shutdown()
         self._config.set("window_width", self.width())
         self._config.set("window_height", self.height())

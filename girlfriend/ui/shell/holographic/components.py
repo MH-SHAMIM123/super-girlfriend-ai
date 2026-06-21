@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import math
 import random
+import time
 import shutil
 import time
 from typing import TYPE_CHECKING
 
 import psutil
 import pyqtgraph as pg
-from PyQt6.QtCore import Qt, QPointF, QTimer
-from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PyQt6.QtCore import Qt, QPointF, QTimer, QEvent
+from PyQt6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (
     QDialog,
     QGraphicsDropShadowEffect,
@@ -130,6 +131,98 @@ class BeveledNeonPanel(QWidget):
         painter.drawLine(QPointF(20, 38), QPointF(w - 20, 38))
 
 
+class NeonSpeechWaveformWidget(QWidget):
+    """Smooth neon oscilloscope waveform driven by live TTS output level."""
+
+    _NEON_CYAN = QColor(0, 243, 255)
+    _NEON_MAGENTA = QColor(255, 0, 255)
+    _NEON_GREEN = QColor(0, 255, 120)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._samples: list[float] = [0.04] * 96
+        self._target_level = 0.0
+        self._smooth_level = 0.0
+        self.setMinimumHeight(52)
+        self.setMaximumHeight(72)
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(33)
+
+    def set_level(self, level: float) -> None:
+        self._target_level = max(0.0, min(1.0, float(level)))
+
+    def _tick(self) -> None:
+        self._smooth_level += (self._target_level - self._smooth_level) * 0.38
+        idle = 0.03 + 0.015 * math.sin(time.monotonic() * 2.4)
+        drive = max(idle, self._smooth_level)
+        jitter = random.uniform(-0.04, 0.04) * drive
+        sample = max(0.02, min(1.0, drive + jitter))
+        self._samples.pop(0)
+        self._samples.append(sample)
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        w = float(self.width())
+        h = float(self.height())
+        mid_y = h * 0.55
+
+        bg = QLinearGradient(0, 0, w, 0)
+        bg.setColorAt(0.0, QColor(0, 243, 255, 18))
+        bg.setColorAt(0.5, QColor(255, 0, 255, 24))
+        bg.setColorAt(1.0, QColor(0, 255, 120, 18))
+        painter.fillRect(self.rect(), bg)
+
+        painter.setPen(QPen(QColor(0, 243, 255, 35), 1.0))
+        painter.drawLine(QPointF(0, mid_y), QPointF(w, mid_y))
+
+        n = len(self._samples)
+        if n < 2:
+            return
+
+        step = w / float(n - 1)
+        path = QPainterPath()
+        for i, amp in enumerate(self._samples):
+            x = i * step
+            y = mid_y - amp * (h * 0.42)
+            if i == 0:
+                path.moveTo(x, y)
+            else:
+                prev_x = (i - 1) * step
+                prev_y = mid_y - self._samples[i - 1] * (h * 0.42)
+                cx = (prev_x + x) / 2.0
+                path.cubicTo(cx, prev_y, cx, y, x, y)
+
+        glow_pen = QPen(self._NEON_CYAN, 4.0)
+        glow_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        glow_color = QColor(self._NEON_CYAN)
+        glow_color.setAlpha(55)
+        glow_pen.setColor(glow_color)
+        painter.setPen(glow_pen)
+        painter.drawPath(path)
+
+        line_grad = QLinearGradient(0, 0, w, 0)
+        line_grad.setColorAt(0.0, self._NEON_CYAN)
+        line_grad.setColorAt(0.45, self._NEON_MAGENTA)
+        line_grad.setColorAt(1.0, self._NEON_GREEN)
+        core_pen = QPen(QBrush(line_grad), 2.0)
+        core_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(core_pen)
+        painter.drawPath(path)
+
+        fill_path = QPainterPath(path)
+        fill_path.lineTo(w, mid_y)
+        fill_path.lineTo(0, mid_y)
+        fill_path.closeSubpath()
+        fill_grad = QLinearGradient(0, mid_y - h * 0.45, 0, mid_y)
+        fill_grad.setColorAt(0.0, QColor(0, 243, 255, 70))
+        fill_grad.setColorAt(1.0, QColor(0, 243, 255, 0))
+        painter.fillPath(fill_path, fill_grad)
+
+
 class BeveledButton(QPushButton):
     """Premium push button with custom beveled visual feedback."""
 
@@ -138,11 +231,47 @@ class BeveledButton(QPushButton):
         text: str,
         parent: QWidget | None = None,
         accent_color: QColor | None = None,
+        *,
+        glitch_hover: bool = False,
     ) -> None:
         super().__init__(text, parent)
         self.accent_color = accent_color or QColor("#00F3FF")
+        self._glitch_hover = glitch_hover
         self.setMinimumSize(120, 40)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self._glitch_timer = QTimer(self)
+        self._glitch_timer.timeout.connect(self._glitch_tick)
+        self._glitch_border = self.accent_color
+        self._glitch_offset = QPointF(0.0, 0.0)
+        self._glitch_palette = (
+            QColor("#00F3FF"),
+            QColor("#FF00FF"),
+            QColor("#00FF66"),
+            QColor("#FFAA00"),
+            QColor("#FF3366"),
+        )
+
+    def enterEvent(self, event: QEvent) -> None:
+        if self._glitch_hover:
+            self._glitch_timer.start(40)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:
+        self._glitch_timer.stop()
+        self._glitch_border = self.accent_color
+        self._glitch_offset = QPointF(0.0, 0.0)
+        super().leaveEvent(event)
+
+    def _glitch_tick(self) -> None:
+        self._glitch_border = random.choice(self._glitch_palette)
+        if random.random() < 0.35:
+            self._glitch_offset = QPointF(
+                random.choice((-1.5, 0.0, 1.5)),
+                random.choice((-1.0, 0.0, 1.0)),
+            )
+        else:
+            self._glitch_offset = QPointF(0.0, 0.0)
+        self.update()
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
@@ -151,16 +280,18 @@ class BeveledButton(QPushButton):
         w = float(self.width())
         h = float(self.height())
         bevel = 8.0
+        ox = self._glitch_offset.x()
+        oy = self._glitch_offset.y()
 
         path = QPainterPath()
-        path.moveTo(0.0, bevel)
-        path.lineTo(bevel, 0.0)
-        path.lineTo(w - bevel, 0.0)
-        path.lineTo(w, bevel)
-        path.lineTo(w, h - bevel)
-        path.lineTo(w - bevel, h)
-        path.lineTo(bevel, h)
-        path.lineTo(0.0, h - bevel)
+        path.moveTo(ox + 0.0, oy + bevel)
+        path.lineTo(ox + bevel, oy + 0.0)
+        path.lineTo(ox + w - bevel, oy + 0.0)
+        path.lineTo(ox + w, oy + bevel)
+        path.lineTo(ox + w, oy + h - bevel)
+        path.lineTo(ox + w - bevel, oy + h)
+        path.lineTo(ox + bevel, oy + h)
+        path.lineTo(ox + 0.0, oy + h - bevel)
         path.closeSubpath()
 
         hovered = self.underMouse()
@@ -180,19 +311,32 @@ class BeveledButton(QPushButton):
 
         painter.fillPath(path, bg)
 
-        pen_color = (
-            QColor("#FF00FF")
-            if hovered and self.accent_color.name().upper() == "#00F3FF"
-            else self.accent_color
-        )
-        painter.setPen(QPen(pen_color, 1.5))
+        if hovered and self._glitch_hover:
+            pen_color = self._glitch_border
+            if random.random() < 0.25:
+                ghost = QColor(random.choice(self._glitch_palette))
+                ghost.setAlpha(120)
+                painter.setPen(QPen(ghost, 2.0))
+                painter.drawPath(path.translated(2.0, -1.0))
+        elif hovered:
+            pen_color = (
+                QColor("#FF00FF")
+                if self.accent_color.name().upper() == "#00F3FF"
+                else self.accent_color
+            )
+        else:
+            pen_color = self.accent_color
+
+        border_w = 2.8 if hovered and self._glitch_hover else 1.5
+        painter.setPen(QPen(pen_color, border_w))
         painter.drawPath(path)
 
-        painter.setPen(QPen(pen_color, 2.5))
-        painter.drawLine(QPointF(0.0, bevel), QPointF(bevel, 0.0))
-        painter.drawLine(QPointF(w - bevel, 0.0), QPointF(w, bevel))
-        painter.drawLine(QPointF(0.0, h - bevel), QPointF(bevel, h))
-        painter.drawLine(QPointF(w - bevel, h), QPointF(w, h - bevel))
+        corner_pen = QPen(pen_color, 2.5 if hovered and self._glitch_hover else 2.5)
+        painter.setPen(corner_pen)
+        painter.drawLine(QPointF(ox + 0.0, oy + bevel), QPointF(ox + bevel, oy + 0.0))
+        painter.drawLine(QPointF(ox + w - bevel, oy + 0.0), QPointF(ox + w, oy + bevel))
+        painter.drawLine(QPointF(ox + 0.0, oy + h - bevel), QPointF(ox + bevel, oy + h))
+        painter.drawLine(QPointF(ox + w - bevel, oy + h), QPointF(ox + w, oy + h - bevel))
 
         painter.setFont(QFont("Orbitron", 9, QFont.Weight.Bold))
         painter.setPen(QColor("#e8eaef"))

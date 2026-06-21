@@ -138,8 +138,8 @@ def _resolve_center_row(
     content_top: float,
     content_bottom: float,
     c: float,
-) -> tuple[Rect, Rect]:
-    """Flex solver: avatar | globe in the band between left and right columns."""
+) -> tuple[Rect, Rect, Rect]:
+    """Flex solver: avatar | globe + radar in the band between left and right columns."""
     left_right = mx + side_w
     right_x = w - mx - side_w
     middle_start = left_right + gap_x
@@ -161,12 +161,18 @@ def _resolve_center_row(
     globe_x = avatar_x + avatar_w + inner_gap
     stack_h = content_bottom - content_top
     avatar_h = max(120.0 * c, content_bottom - h * 0.167)
-    globe_h = min(h * 0.28 * c, stack_h * 0.42)
+
+    globe_y = content_top + stack_h * 0.12
+    globe_col_available = max(1.0, content_bottom - globe_y)
+    radar_h = min(h * 0.118 * c, globe_col_available * 0.32)
+    radar_h = max(h * 0.07 * c, radar_h)
+    globe_h = max(h * 0.14 * c, globe_col_available - radar_h - gap_x)
+    radar_h = max(h * 0.07 * c, globe_col_available - globe_h - gap_x)
 
     avatar = Rect(avatar_x, h * 0.167, avatar_w, avatar_h)
-    globe_y = content_top + stack_h * 0.12
     telemetry_globe = Rect(globe_x, globe_y, globe_w, globe_h)
-    return avatar, telemetry_globe
+    radar = Rect(globe_x, telemetry_globe.bottom + gap_x, globe_w, radar_h)
+    return avatar, telemetry_globe, radar
 
 
 def build_layout(
@@ -189,19 +195,14 @@ def build_layout(
     bottom_pad = h * 0.012 * c
 
     footer_h = h * 0.046 * c
-    radar_h = h * 0.118 * c
-    radar_w = w * 0.156 * c
     cmd2_h = h * 0.051 * c
     cmd1_h = h * 0.056 * c
     btn1_w = w * 0.146 * c
     btn2_w = w * 0.135 * c
 
     footer = Rect(0, 0, w * 0.312 * c, footer_h).centered_x(w).anchored_bottom(h, bottom_pad)
-    radar = Rect(0, 0, radar_w, radar_h).centered_x(w).anchored_bottom(
-        h, bottom_pad + footer_h + gap_y
-    )
 
-    cmd2_bottom = bottom_pad + footer_h + gap_y + radar_h + gap_y
+    cmd2_bottom = bottom_pad + footer_h + gap_y
     cmd2_y = h - cmd2_bottom - cmd2_h
     row2_total = 3 * btn2_w + 2 * gap_x
     row2_x0 = (w - row2_total) / 2.0
@@ -216,8 +217,15 @@ def build_layout(
         Rect(row1_x0 + i * (btn1_w + gap_x), cmd1_y, btn1_w, cmd1_h) for i in range(3)
     )
 
+    deck_pad = w * 0.006 * c
+    deck_x = min(r.x for r in command_row1) - deck_pad
+    deck_y = cmd1_y - deck_pad
+    deck_w = max(r.right for r in command_row1) - deck_x + deck_pad
+    deck_h = (cmd2_y + cmd2_h) - deck_y + deck_pad
+    command_deck_base = Rect(deck_x, deck_y, deck_w, deck_h)
+
     content_top = h * 0.139
-    content_bottom = cmd1_y - gap_y
+    content_bottom = deck_y - gap_y
 
     header = Rect(0, h * 0.018, w * 0.312 * c, h * 0.102 * c).centered_x(w)
 
@@ -227,7 +235,7 @@ def build_layout(
     chat = Rect(mx, content_top, side_w, chat_h)
     data_stream = Rect(mx, chat.bottom + gap_y, side_w, max(stream_h, h * 0.12 * c))
 
-    avatar, telemetry_globe = _resolve_center_row(
+    avatar, telemetry_globe, radar = _resolve_center_row(
         w, h, mx, side_w, gap_x, content_top, content_bottom, c
     )
 
@@ -239,13 +247,6 @@ def build_layout(
     system_status = Rect(right_x, content_top, side_w, sys_h)
     network = Rect(right_x, system_status.bottom + gap_y, side_w, net_h)
     diagnostics = Rect(right_x, network.bottom + gap_y, side_w, max(diag_h, h * 0.18 * c))
-
-    deck_pad = w * 0.006 * c
-    deck_x = min(r.x for r in command_row1) - deck_pad
-    deck_y = cmd1_y - deck_pad
-    deck_w = max(r.right for r in command_row1) - deck_x + deck_pad
-    deck_h = (cmd2_y + cmd2_h) - deck_y + deck_pad
-    command_deck_base = Rect(deck_x, deck_y, deck_w, deck_h)
 
     spec = LayoutSpec(
         header=header,
@@ -314,6 +315,17 @@ def validate_layout(spec: LayoutSpec, width: float = DESIGN_W, height: float = D
 
     if spec.chat.right + gap > spec.avatar.x:
         issues.append("chat column overlaps avatar")
+
+    if rects_overlap(spec.telemetry_globe, spec.radar, gap=gap):
+        issues.append("telemetry_globe overlaps radar")
+    if abs(spec.radar.x - spec.telemetry_globe.x) > 1.0:
+        issues.append("radar not aligned with telemetry_globe column")
+    if abs(spec.radar.w - spec.telemetry_globe.w) > 1.0:
+        issues.append("radar width mismatches telemetry_globe")
+    if spec.radar.y + gap < spec.telemetry_globe.bottom:
+        issues.append("radar not placed below telemetry_globe")
+    if rects_overlap(spec.radar, spec.command_deck_base, gap=gap):
+        issues.append("radar overlaps command deck")
 
     return issues
 

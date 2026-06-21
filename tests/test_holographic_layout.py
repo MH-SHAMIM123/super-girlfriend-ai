@@ -45,8 +45,10 @@ def test_layout_spec_relative_and_fits_canvas() -> None:
     assert spec.command_deck_base.y <= spec.command_row1[0].y
     assert spec.command_deck_base.bottom >= spec.command_row2[0].bottom
     assert spec.footer.bottom <= DESIGN_H
-    assert spec.radar.bottom <= spec.footer.y
-    assert abs(spec.radar.x + spec.radar.w / 2 - DESIGN_W / 2) < 2.0
+    assert spec.radar.y >= spec.telemetry_globe.bottom - 1.0
+    assert spec.radar.x == spec.telemetry_globe.x
+    assert abs(spec.radar.w - spec.telemetry_globe.w) < 1.0
+    assert spec.radar.bottom <= spec.command_deck_base.y + 2.0
     assert len(spec.command_row1) == 3
     assert len(spec.command_row2) == 3
 
@@ -79,7 +81,6 @@ def test_compression_shrinks_command_deck_elements() -> None:
     assert compressed.chat.w == full.chat.w
     assert compressed.system_status.w == full.system_status.w
     assert compressed.command_row1[0].w < full.command_row1[0].w
-    assert compressed.radar.w < full.radar.w
     assert compressed.compression == 0.65
 
 
@@ -105,6 +106,9 @@ def test_radar_hud_item(qapp) -> None:
     assert item.boundingRect().width() == 300
     assert item.boundingRect().height() == 140
     assert item.isVisible()
+    assert len(item.blips) >= 4
+    item._tick()
+    assert len(item._trail) >= 1
     item.resize_item(200, 100)
     assert item.boundingRect().width() == 200
 

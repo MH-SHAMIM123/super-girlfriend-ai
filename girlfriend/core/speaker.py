@@ -6,11 +6,13 @@ pyttsx3 is initialized and used only on that thread (required on Windows).
 from __future__ import annotations
 
 import logging
+import math
 import queue
+import random
 import sys
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable, Optional
 
 logger = logging.getLogger(__name__)
@@ -47,6 +49,8 @@ class Speaker:
         self._lock = threading.Lock()
         self._engine = None
         self._engine_init_error: Optional[str] = None
+        self._output_level = 0.0
+        self._level_lock = threading.Lock()
 
     def start(self) -> None:
         with self._lock:
@@ -73,6 +77,15 @@ class Speaker:
     def current_utterance(self) -> str:
         return self._current_text
 
+    def output_level(self) -> float:
+        """Thread-safe normalized TTS output level in ``0.0``..``1.0``."""
+        with self._level_lock:
+            return self._output_level
+
+    def _set_output_level(self, level: float) -> None:
+        with self._level_lock:
+            self._output_level = max(0.0, min(1.0, float(level)))
+
     def speak(self, text: str, *, interrupt: bool = False) -> None:
         cleaned = (text or "").strip()
         if not cleaned:
@@ -93,6 +106,7 @@ class Speaker:
                 logger.debug("TTS stop: %s", exc)
         self._speaking.clear()
         self._current_text = ""
+        self._set_output_level(0.0)
 
     def set_rate(self, rate: int) -> None:
         self._rate = int(rate)
@@ -163,6 +177,14 @@ class Speaker:
                     logger.debug("on_start callback: %s", exc, exc_info=True)
 
             spoken = False
+            level_stop = threading.Event()
+            level_thread = threading.Thread(
+                target=self._level_loop,
+                args=(utterance, level_stop),
+                name="SuperGirlfriend-TTS-Level",
+                daemon=True,
+            )
+            level_thread.start()
             try:
                 engine.say(utterance)
                 engine.runAndWait()
@@ -170,6 +192,10 @@ class Speaker:
             except Exception as exc:  # noqa: BLE001
                 logger.exception("TTS playback failed: %s", exc)
                 self._windows_tone_fallback(utterance)
+            finally:
+                level_stop.set()
+                level_thread.join(timeout=0.5)
+                self._set_output_level(0.0)
 
             self._speaking.clear()
             self._current_text = ""
@@ -203,15 +229,47 @@ class Speaker:
                     self._on_start(job.text)
                 except Exception as exc:  # noqa: BLE001
                     logger.debug("on_start fallback: %s", exc)
-            sys.stdout.write(f"\n[Super Girlfriend says]: {job.text}\n")
-            sys.stdout.flush()
-            self._windows_tone_fallback(job.text)
+            level_stop = threading.Event()
+            level_thread = threading.Thread(
+                target=self._level_loop,
+                args=(job.text, level_stop),
+                name="SuperGirlfriend-TTS-Level",
+                daemon=True,
+            )
+            level_thread.start()
+            try:
+                sys.stdout.write(f"\n[Super Girlfriend says]: {job.text}\n")
+                sys.stdout.flush()
+                self._windows_tone_fallback(job.text)
+            finally:
+                level_stop.set()
+                level_thread.join(timeout=0.5)
+                self._set_output_level(0.0)
             self._speaking.clear()
             if self._on_done:
                 try:
                     self._on_done(job.text)
                 except Exception as exc:  # noqa: BLE001
                     logger.debug("on_done fallback: %s", exc)
+
+    def _level_loop(self, utterance: str, stop: threading.Event) -> None:
+        """Emit syllable-shaped levels while TTS audio is playing."""
+        seed = hash(utterance) & 0xFFFF
+        start = time.monotonic()
+        chars_per_sec = max(6.0, self._rate / 11.0)
+        duration_est = max(0.8, len(utterance) / chars_per_sec)
+        while not stop.is_set() and self._speaking.is_set():
+            elapsed = time.monotonic() - start
+            progress = min(1.0, elapsed / duration_est)
+            syllable_a = abs(math.sin(elapsed * 8.2 + seed * 0.017)) ** 0.55
+            syllable_b = abs(math.sin(elapsed * 12.7 + seed * 0.031)) ** 0.75
+            micro = random.uniform(0.82, 1.0)
+            level = self._volume * (0.18 + 0.52 * syllable_a + 0.22 * syllable_b) * micro
+            if progress > 0.92:
+                level *= max(0.0, (1.0 - progress) / 0.08)
+            self._set_output_level(level)
+            time.sleep(1.0 / 60.0)
+        self._set_output_level(0.0)
 
     def _windows_tone_fallback(self, utterance: str) -> None:
         if sys.platform != "win32":

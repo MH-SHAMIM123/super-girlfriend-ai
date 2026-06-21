@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import math
 import random
+from collections import deque
 
 from PyQt6.QtCore import QPointF, QRectF, QTimer, Qt
 from PyQt6.QtGui import QBrush, QColor, QConicalGradient, QPainter, QPen
-from PyQt6.QtWidgets import QGraphicsItem, QGraphicsObject
+from PyQt6.QtWidgets import QGraphicsItem, QGraphicsObject, QWidget
 
 from girlfriend.ui.shell.holographic.layout_spec import (
     DESIGN_H,
@@ -57,11 +58,150 @@ class ScanlineOverlayItem(QGraphicsObject):
             if sy >= self._height:
                 continue
             alpha = int(grad_alpha * (1.0 - i / sweep_h))
-            painter.fillRect(QRectF(0, sy, self._width, 1), QColor(0, 243, 255, alpha))
+            painter.drawRect(QRectF(0, sy, self._width, 1), QColor(0, 243, 255, alpha))
+
+
+def _spawn_radar_blip() -> list[float]:
+    return [
+        random.uniform(-0.72, 0.72),
+        random.uniform(-0.72, 0.72),
+        random.uniform(0.35, 1.0),
+        random.uniform(0.04, 0.12),
+        random.randint(8, 28),
+    ]
+
+
+def _tick_radar_state(angle: float, trail: deque[float], blips: list[list[float]]) -> float:
+    angle = (angle + 2.8) % 360.0
+    trail.append(angle)
+    for blip in blips:
+        blip[4] -= 1.0
+        if blip[4] <= 0.0:
+            blip[0] = random.uniform(-0.72, 0.72)
+            blip[1] = random.uniform(-0.72, 0.72)
+            blip[2] = random.uniform(0.55, 1.0)
+            blip[3] = random.uniform(0.05, 0.14)
+            blip[4] = random.randint(10, 36)
+        blip[2] = max(0.12, min(1.0, blip[2] + random.uniform(-0.08, 0.08)))
+        if random.random() < blip[3]:
+            blip[2] = random.uniform(0.75, 1.0)
+        blip_angle = math.degrees(math.atan2(blip[1], blip[0]))
+        if blip_angle < 0:
+            blip_angle += 360.0
+        diff = abs(angle - blip_angle)
+        diff = min(diff, 360.0 - diff)
+        if diff < 10.0:
+            blip[2] = 1.0
+    return angle
+
+
+def _paint_radar_scene(
+    painter: QPainter,
+    width: float,
+    height: float,
+    angle: float,
+    trail: deque[float],
+    blips: list[list[float]],
+) -> None:
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    cx = width / 2.0
+    cy = height / 2.0
+    r = min(width, height) / 2.0 - 5.0
+    pie_rect = QRectF(cx - r, cy - r, r * 2.0, r * 2.0)
+
+    painter.setPen(QPen(QColor(0, 243, 255, 35), 1.0))
+    for rf in (0.2, 0.4, 0.6, 0.8, 1.0):
+        painter.drawEllipse(QRectF(cx - r * rf, cy - r * rf, r * rf * 2, r * rf * 2))
+
+    painter.setPen(QPen(QColor(0, 243, 255, 25), 1.0))
+    painter.drawLine(QPointF(cx - r, cy), QPointF(cx + r, cy))
+    painter.drawLine(QPointF(cx, cy - r), QPointF(cx, cy + r))
+
+    trail_list = list(trail)
+    for idx, trail_angle in enumerate(trail_list):
+        fade = (idx + 1) / max(1, len(trail_list))
+        alpha = int(90 * fade)
+        wedge = QConicalGradient(cx, cy, trail_angle)
+        wedge.setColorAt(0.0, QColor(0, 243, 255, alpha))
+        wedge.setColorAt(0.08, QColor(0, 243, 255, int(alpha * 0.35)))
+        wedge.setColorAt(0.18, QColor(0, 243, 255, 0))
+        wedge.setColorAt(1.0, QColor(0, 243, 255, 0))
+        painter.setBrush(QBrush(wedge))
+        painter.setPen(Qt.PenStyle.NoPen)
+        span = int(max(18, 42 * fade) * 16)
+        painter.drawPie(pie_rect, int(trail_angle * 16), -span)
+
+    for idx, trail_angle in enumerate(trail_list[-8:]):
+        fade = (idx + 1) / 8.0
+        sweep_rad = math.radians(-trail_angle)
+        sx = cx + r * math.cos(sweep_rad)
+        sy = cy + r * math.sin(sweep_rad)
+        line_alpha = int(40 + 160 * fade)
+        painter.setPen(QPen(QColor(0, 243, 255, line_alpha), 1.0 + fade))
+        painter.drawLine(QPointF(cx, cy), QPointF(sx, sy))
+
+    sweep_rad = math.radians(-angle)
+    sx = cx + r * math.cos(sweep_rad)
+    sy = cy + r * math.sin(sweep_rad)
+    painter.setPen(QPen(QColor(0, 243, 255, 230), 2.5))
+    painter.drawLine(QPointF(cx, cy), QPointF(sx, sy))
+    painter.setBrush(QBrush(QColor(0, 243, 255, 220)))
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.drawEllipse(QPointF(sx, sy), 3.0, 3.0)
+
+    for blip_idx, blip in enumerate(blips):
+        bx = cx + blip[0] * r
+        by = cy + blip[1] * r
+        intensity = blip[2]
+        if intensity <= 0.0:
+            continue
+        core = QColor(0, 243, 255, int(intensity * 255))
+        painter.setBrush(QBrush(core))
+        painter.setPen(Qt.PenStyle.NoPen)
+        size = 4.0 + intensity * 4.0
+        painter.drawEllipse(QRectF(bx - size, by - size, size * 2, size * 2))
+        ring = (9.0 + (blip_idx % 3) * 1.8) * intensity
+        painter.setPen(QPen(QColor(255, 0, 255, int(intensity * 140)), 1.0))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(QRectF(bx - ring, by - ring, ring * 2, ring * 2))
+
+
+class RadarScanWidget(QWidget):
+    """Panel-hosted radar visual for the telemetry globe column."""
+
+    _TRAIL_LEN = 28
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setMinimumSize(120, 80)
+        self.setStyleSheet("background: transparent;")
+        self.angle = 0.0
+        self._trail: deque[float] = deque(maxlen=self._TRAIL_LEN)
+        self.blips = [_spawn_radar_blip() for _ in range(6)]
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(30)
+
+    def _tick(self) -> None:
+        self.angle = _tick_radar_state(self.angle, self._trail, self.blips)
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        _paint_radar_scene(
+            painter,
+            float(self.width()),
+            float(self.height()),
+            self.angle,
+            self._trail,
+            self.blips,
+        )
 
 
 class RadarHudItem(QGraphicsObject):
-    """Rotating radar HUD with sweep sector and target blips."""
+    """Rotating radar HUD with fading sweep trail and blinking target blips."""
+
+    _TRAIL_LEN = 28
 
     def __init__(self, width: float = 300, height: float = 140) -> None:
         super().__init__()
@@ -70,27 +210,15 @@ class RadarHudItem(QGraphicsObject):
         self.setOpacity(1.0)
         self.setVisible(True)
         self.angle = 0.0
-        self.blips = [
-            [0.4, -0.5, 0.8],
-            [-0.3, 0.6, 0.5],
-            [0.1, 0.3, 0.9],
-            [-0.6, -0.4, 0.6],
-        ]
+        self._trail: deque[float] = deque(maxlen=self._TRAIL_LEN)
+        self.blips = [_spawn_radar_blip() for _ in range(6)]
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self._timer.start(30)
 
     def _tick(self) -> None:
-        self.angle += 2.5
-        if self.angle >= 360.0:
-            self.angle -= 360.0
-            for blip in self.blips:
-                blip[0] = random.uniform(-0.75, 0.75)
-                blip[1] = random.uniform(-0.75, 0.75)
-                blip[2] = 1.0
-        for blip in self.blips:
-            blip[2] = max(0.0, blip[2] - 0.005)
+        self.angle = _tick_radar_state(self.angle, self._trail, self.blips)
         self.update()
 
     def boundingRect(self) -> QRectF:
@@ -103,56 +231,14 @@ class RadarHudItem(QGraphicsObject):
         self.update()
 
     def paint(self, painter: QPainter, option, widget=None) -> None:
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        cx = self._width / 2.0
-        cy = self._height / 2.0
-        r = min(self._width, self._height) / 2.0 - 5.0
-
-        painter.setPen(QPen(QColor(0, 243, 255, 35), 1.0))
-        for rf in (0.2, 0.4, 0.6, 0.8, 1.0):
-            painter.drawEllipse(QRectF(cx - r * rf, cy - r * rf, r * rf * 2, r * rf * 2))
-
-        painter.setPen(QPen(QColor(0, 243, 255, 25), 1.0))
-        painter.drawLine(QPointF(cx - r, cy), QPointF(cx + r, cy))
-        painter.drawLine(QPointF(cx, cy - r), QPointF(cx, cy + r))
-
-        grad = QConicalGradient(cx, cy, self.angle)
-        grad.setColorAt(0.0, QColor(0, 243, 255, 70))
-        grad.setColorAt(0.15, QColor(0, 243, 255, 0))
-        grad.setColorAt(1.0, QColor(0, 243, 255, 0))
-        painter.setBrush(QBrush(grad))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawPie(QRectF(cx - r, cy - r, r * 2.0, r * 2.0), int(self.angle * 16.0), -60 * 16)
-
-        sweep_rad = math.radians(-self.angle)
-        sx = cx + r * math.cos(sweep_rad)
-        sy = cy + r * math.sin(sweep_rad)
-        painter.setPen(QPen(QColor(0, 243, 255, 200), 2.0))
-        painter.drawLine(QPointF(cx, cy), QPointF(sx, sy))
-
-        for blip in self.blips:
-            bx = cx + blip[0] * r
-            by = cy + blip[1] * r
-            intensity = blip[2]
-            if intensity <= 0.0:
-                continue
-
-            blip_angle = math.degrees(math.atan2(blip[1], blip[0]))
-            if blip_angle < 0:
-                blip_angle += 360.0
-            diff = abs(self.angle - blip_angle)
-            if diff < 12.0 or (360.0 - diff) < 12.0:
-                intensity = 1.0
-                blip[2] = 1.0
-
-            color = QColor(0, 243, 255, int(intensity * 255))
-            painter.setBrush(QBrush(color))
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawEllipse(QRectF(bx - 5, by - 5, 10, 10))
-            painter.setPen(QPen(QColor(0, 243, 255, int(intensity * 120)), 1.0))
-            ring = 12.0 * intensity
-            painter.drawEllipse(QRectF(bx - ring, by - ring, ring * 2, ring * 2))
+        _paint_radar_scene(
+            painter,
+            self._width,
+            self._height,
+            self.angle,
+            self._trail,
+            self.blips,
+        )
 
 
 class HudHeaderFrameItem(QGraphicsItem):
