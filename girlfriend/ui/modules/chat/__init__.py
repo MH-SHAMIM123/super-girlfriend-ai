@@ -32,6 +32,47 @@ class ChatModule:
     def set_send_handler(self, handler: Callable[[str], None]) -> None:
         self._on_send = handler
 
+    def create_holographic_widget(self, parent: QWidget | None = None) -> QWidget:
+        """Body-only chat UI for BeveledNeonPanel embedding (no nested GlassPanel)."""
+        body = QWidget(parent)
+        body.setObjectName("ChatGlass")
+        body.setStyleSheet("background: transparent;")
+        rv = QVBoxLayout(body)
+        rv.setContentsMargins(0, 0, 0, 0)
+        rv.setSpacing(8)
+
+        self._scroll = QScrollArea(body)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setStyleSheet("background: transparent; border: none;")
+        self._chat_host = QWidget(body)
+        self._chat_host.setStyleSheet("background: transparent;")
+        self._chat_layout = QVBoxLayout(self._chat_host)
+        self._chat_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self._chat_layout.setSpacing(8)
+        self._scroll.setWidget(self._chat_host)
+        rv.addWidget(self._scroll, 1)
+
+        from PyQt6.QtWidgets import QLabel
+
+        self._thinking_label = QLabel("", body)
+        self._thinking_label.setObjectName("SubtitleLabel")
+        self._thinking_label.setStyleSheet("color: #7A8499; letter-spacing: 1px;")
+        rv.addWidget(self._thinking_label)
+
+        input_row = QHBoxLayout()
+        self._input = QLineEdit(body)
+        self._input.setObjectName("HoloChatInput")
+        self._input.setPlaceholderText("Type a command or message…")
+        self._input.returnPressed.connect(self._send)
+        send = QPushButton("Send", body)
+        send.setObjectName("HoloSendButton")
+        send.clicked.connect(self._send)
+        input_row.addWidget(self._input, 1)
+        input_row.addWidget(send, 0)
+        rv.addLayout(input_row)
+        return body
+
     def create_widget(self, parent: QWidget) -> QWidget:
         self._panel = GlassPanel("Command Channel", parent, object_name="ChatGlass")
         body = self._panel.body
@@ -81,7 +122,7 @@ class ChatModule:
     def _append_bubble(self, role: str, text: str) -> None:
         if self._chat_layout is None:
             return
-        bubble = ChatBubbleWidget(text, role)  # type: ignore[arg-type]
+        bubble = ChatBubbleWidget(text, role, holographic=True)  # type: ignore[arg-type]
         self._chat_layout.addWidget(bubble)
         if self._scroll is not None:
             def _scroll() -> None:
@@ -93,7 +134,13 @@ class ChatModule:
 
     def set_thinking(self, active: bool) -> None:
         if self._thinking_label is not None:
-            self._thinking_label.setText("Thinking…" if active else "")
+            self._thinking_label.setText("● ● ●" if active else "")
+            if active:
+                self._thinking_label.setStyleSheet(
+                    "color: #00F5FF; letter-spacing: 6px; font-weight: bold;"
+                )
+            else:
+                self._thinking_label.setStyleSheet("color: #7A8499; letter-spacing: 1px;")
 
     def subscribe(self, bus: "EventBus", bridge: "EventUiBridge") -> None:
         bridge.assistant_response.connect(self._on_assistant)

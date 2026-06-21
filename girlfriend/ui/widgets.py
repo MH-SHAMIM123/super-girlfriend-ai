@@ -19,9 +19,12 @@ class ChatBubbleWidget(QWidget):
         text: str,
         role: Literal["user", "assistant"],
         parent: Optional[QWidget] = None,
+        *,
+        holographic: bool = False,
     ) -> None:
         super().__init__(parent)
         self._role = role
+        self._holographic = holographic
         self._label = QLabel(text)
         self._label.setWordWrap(True)
         self._label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -32,6 +35,16 @@ class ChatBubbleWidget(QWidget):
 
         row = QHBoxLayout(self)
         row.setContentsMargins(6, 4, 6, 4)
+        if role == "assistant" and holographic:
+            chip = QLabel("AI")
+            chip.setFixedSize(28, 28)
+            chip.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            chip.setStyleSheet(
+                "color: #E8EAEF; background: qradialgradient(cx:0.5 cy:0.5, radius:0.8, "
+                "stop:0 #B026FF, stop:1 #05070D); border-radius: 14px; "
+                "border: 1px solid rgba(176, 38, 255, 0.5); font-size: 9px; font-weight: bold;"
+            )
+            row.addWidget(chip, 0, Qt.AlignmentFlag.AlignTop)
         if role == "user":
             row.addStretch(1)
             row.addWidget(self._label, 0, Qt.AlignmentFlag.AlignRight)
@@ -42,6 +55,20 @@ class ChatBubbleWidget(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
 
     def _apply_palette(self) -> None:
+        if self._holographic:
+            if self._role == "user":
+                self._label.setStyleSheet(
+                    "color: #E8EAEF; background: rgba(0, 245, 255, 0.18); "
+                    "border-radius: 16px; border: 1px solid rgba(0, 245, 255, 0.45); "
+                    "padding: 10px 14px;"
+                )
+            else:
+                self._label.setStyleSheet(
+                    "color: #E8EAEF; background: rgba(176, 38, 255, 0.12); "
+                    "border-radius: 16px; border: 1px solid rgba(176, 38, 255, 0.35); "
+                    "padding: 10px 14px;"
+                )
+            return
         if self._role == "user":
             self._label.setStyleSheet(
                 "color: #e8eaef; background: qlineargradient(x1:0 y1:0, x2:1 y2:1, "

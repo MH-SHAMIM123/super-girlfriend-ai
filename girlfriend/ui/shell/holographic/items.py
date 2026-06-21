@@ -49,10 +49,10 @@ class ScanlineOverlayItem(QGraphicsObject):
         painter.setPen(Qt.PenStyle.NoPen)
         spacing = 3
         for y in range(int(self._scroll_y), int(self._height), spacing):
-            painter.fillRect(QRectF(0, y, self._width, 1), QColor(0, 0, 0, 18))
+            painter.fillRect(QRectF(0, y, self._width, 1), QColor(0, 0, 0, 10))
 
         sweep_h = 4.0
-        grad_alpha = 35
+        grad_alpha = 22
         for i in range(int(sweep_h)):
             sy = self._sweep_y + i
             if sy >= self._height:

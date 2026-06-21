@@ -9,6 +9,8 @@ pyqtgraph>=0.13.0,<1.0.0
 SpeechRecognition>=3.10.0,<4.0.0
 sounddevice>=0.5.0,<1.0.0  # Cross-platform PortAudio via prebuilt wheels; no C++ tools needed
 pyttsx3>=2.90,<3.0.0
+edge-tts>=6.1.0,<7.0.0
+pygame>=2.5.0,<3.0.0
 
 # System / automation
 pyautogui>=0.9.54,<1.0.0

@@ -1,33 +1,32 @@
-/* Holographic Mission Control — minimal global chrome.
-   The HUD canvas is painted by HolographicScene; avoid grid/dashboard QSS. */
+/* Holographic Mission Control — premium HUD chrome */
 
 QMainWindow, QWidget {
-  background-color: #000000;
-  color: #e8eaef;
-  font-family: "Segoe UI", "Inter", sans-serif;
+  background-color: #05070D;
+  color: #E8EAEF;
+  font-family: "Inter", "Segoe UI", sans-serif;
 }
 
 QMenuBar {
   background-color: #050508;
-  color: #00F3FF;
+  color: #00F5FF;
   border: none;
   padding: 2px;
 }
 
 QMenuBar::item:selected {
-  background-color: rgba(0, 243, 255, 0.15);
+  background-color: rgba(0, 245, 255, 0.12);
 }
 
 QMenu {
-  background-color: #0a0a18;
-  color: #e8eaef;
-  border: 1px solid rgba(0, 243, 255, 0.35);
+  background-color: #0A0E18;
+  color: #E8EAEF;
+  border: 1px solid rgba(0, 245, 255, 0.25);
 }
 
 QStatusBar {
   background-color: #050508;
-  color: #7a8499;
-  border-top: 1px solid rgba(0, 243, 255, 0.2);
+  color: #7A8499;
+  border-top: 1px solid rgba(0, 245, 255, 0.15);
 }
 
 QGraphicsView {
@@ -36,50 +35,86 @@ QGraphicsView {
 }
 
 QScrollBar:vertical {
-  background: rgba(10, 14, 24, 0.6);
+  background: rgba(10, 14, 24, 0.5);
   width: 8px;
   border: none;
 }
 
 QScrollBar::handle:vertical {
-  background: rgba(0, 243, 255, 0.35);
+  background: rgba(0, 245, 255, 0.3);
   border-radius: 4px;
   min-height: 24px;
 }
 
-QLineEdit, QTextEdit, QPlainTextEdit {
-  background-color: rgba(10, 14, 24, 0.85);
-  color: #e8eaef;
-  border: 1px solid rgba(0, 243, 255, 0.25);
-  border-radius: 6px;
-  padding: 6px;
-  selection-background-color: rgba(255, 0, 255, 0.35);
+QWidget#ChatGlass {
+  background: transparent;
+}
+
+QLabel#PanelTitle {
+  color: #E8EAEF;
+  letter-spacing: 1px;
+  font-family: "Orbitron";
+  font-weight: bold;
+}
+
+QLabel#LiveBadge, QLabel#StatusPill {
+  color: #E8EAEF;
+  font-family: "Orbitron";
+  font-weight: bold;
+}
+
+QLineEdit#ChatInput, QLineEdit#HoloChatInput {
+  background-color: rgba(10, 14, 24, 0.75);
+  color: #E8EAEF;
+  border: 1px solid rgba(0, 245, 255, 0.22);
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-family: "Inter", "Segoe UI", sans-serif;
+}
+
+QLineEdit#ChatInput:focus, QLineEdit#HoloChatInput:focus {
+  border: 1px solid rgba(0, 245, 255, 0.55);
+  background-color: rgba(10, 14, 24, 0.92);
+}
+
+QPushButton#SendButton, QPushButton#HoloSendButton {
+  background: qlineargradient(x1:0 y1:0, x2:1 y2:0, stop:0 #00F5FF, stop:1 #B026FF);
+  color: #05070D;
+  border: none;
+  border-radius: 8px;
+  padding: 8px 16px;
+  font-family: "Orbitron";
+  font-weight: bold;
+}
+
+QPushButton#SendButton:hover, QPushButton#HoloSendButton:hover {
+  background: qlineargradient(x1:0 y1:0, x2:1 y2:0, stop:0 #33F7FF, stop:1 #C44DFF);
 }
 
 QWidget#TitleBar {
   background: qlineargradient(
     x1:0 y1:0, x2:1 y2:0,
-    stop:0 rgba(4, 6, 14, 0.98),
+    stop:0 rgba(5, 7, 13, 0.98),
     stop:1 rgba(10, 8, 22, 0.98)
   );
-  border-bottom: 1px solid rgba(0, 243, 255, 0.35);
+  border-bottom: 1px solid rgba(0, 245, 255, 0.22);
 }
 
 QPushButton#TitleButton {
   background: transparent;
-  color: #7a8499;
-  border: 1px solid rgba(0, 243, 255, 0.15);
+  color: #7A8499;
+  border: 1px solid rgba(0, 245, 255, 0.12);
   border-radius: 4px;
   font-size: 13px;
 }
 
 QPushButton#TitleButton:hover {
-  color: #00F3FF;
-  background: rgba(0, 243, 255, 0.12);
-  border: 1px solid rgba(0, 243, 255, 0.45);
+  color: #00F5FF;
+  background: rgba(0, 245, 255, 0.1);
+  border: 1px solid rgba(0, 245, 255, 0.35);
 }
 
 QPushButton#TitleButton:pressed {
-  color: #FF00FF;
-  background: rgba(255, 0, 255, 0.15);
+  color: #FF4FD8;
+  background: rgba(255, 79, 216, 0.12);
 }

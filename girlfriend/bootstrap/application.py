@@ -84,15 +84,18 @@ class ApplicationBootstrap:
         probe = HealthProbe(event_bus=bus, health=health, interval_sec=30.0)
 
         orchestrator = AIOrchestrator(
-            require_wake_word=cfg.get_bool("require_wake_word", True),
+            require_wake_word=cfg.get_bool("require_wake_word", False),
             voice_enabled=cfg.get_bool("voice_enabled", True),
             stt_engine=str(cfg.get("stt_engine", "auto")),
-            stt_language=str(cfg.get("stt_language", "en-US")),
+            stt_language=str(cfg.get("stt_language", "bn-BD")),
             vosk_model_path=(
                 os.environ.get("VOSK_MODEL_PATH")
                 or cfg.get("vosk_model_path")
                 or None
             ),
+            tts_engine=str(cfg.get("tts_engine", "edge")),
+            tts_voice=str(cfg.get("tts_voice", "bn-BD-NabanitaNeural")),
+            wake_phrases=cfg.get("wake_phrases"),
             plugin_manager=registry.plugin_manager,
             event_bus=bus,
             on_emotion=None,

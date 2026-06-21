@@ -116,14 +116,17 @@ def build_engine_chain(
     preference: str | STTEngine,
     *,
     vosk_model_path: Optional[str] = None,
+    language: str = "en-US",
 ) -> list[STTEngine]:
     """
     Build an ordered STT fallback chain from user preference and availability.
 
     ``auto`` prefers offline engines when installed, then Google for accuracy.
+    For Bangla (`bn-*`), Google/Whisper are preferred over English-only Vosk.
     """
     pref = STTEngine(preference) if isinstance(preference, str) else preference
     probes = {p.engine: p for p in probe_engines(vosk_model_path=vosk_model_path)}
+    is_bangla = language.lower().startswith("bn")
 
     def _ready(engine: STTEngine) -> bool:
         if engine == STTEngine.GOOGLE:
@@ -132,13 +135,23 @@ def build_engine_chain(
 
     if pref != STTEngine.AUTO:
         chain = [pref]
-        for fallback in (STTEngine.VOSK, STTEngine.WHISPER, STTEngine.SPHINX, STTEngine.GOOGLE):
+        fallbacks = (
+            (STTEngine.GOOGLE, STTEngine.WHISPER, STTEngine.VOSK, STTEngine.SPHINX)
+            if is_bangla
+            else (STTEngine.VOSK, STTEngine.WHISPER, STTEngine.SPHINX, STTEngine.GOOGLE)
+        )
+        for fallback in fallbacks:
             if fallback != pref and _ready(fallback) and fallback not in chain:
                 chain.append(fallback)
         return chain
 
+    if is_bangla:
+        order = (STTEngine.GOOGLE, STTEngine.WHISPER, STTEngine.VOSK, STTEngine.SPHINX)
+    else:
+        order = (STTEngine.VOSK, STTEngine.WHISPER, STTEngine.SPHINX, STTEngine.GOOGLE)
+
     chain: list[STTEngine] = []
-    for engine in (STTEngine.VOSK, STTEngine.WHISPER, STTEngine.SPHINX, STTEngine.GOOGLE):
+    for engine in order:
         if _ready(engine) and engine not in chain:
             chain.append(engine)
     return chain or [STTEngine.GOOGLE]
@@ -160,6 +173,7 @@ class STTTranscriber:
         self._chain = build_engine_chain(
             self.engine_preference,
             vosk_model_path=self.vosk_model_path,
+            language=self.language,
         )
         logger.info(
             "STT engine chain: %s",

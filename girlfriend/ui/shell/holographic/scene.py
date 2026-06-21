@@ -18,6 +18,7 @@ class HolographicScene(QGraphicsScene):
         super().__init__(parent)
         self.setSceneRect(0, 0, DESIGN_W, DESIGN_H)
         self._particles: list[list[float | str | int]] = []
+        self._drift = 0.0
         for _ in range(45):
             self._particles.append([
                 random.uniform(0, DESIGN_W),
@@ -31,6 +32,14 @@ class HolographicScene(QGraphicsScene):
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._animate_particles)
         self._timer.start(80)
+
+        self._drift_timer = QTimer(self)
+        self._drift_timer.timeout.connect(self._tick_drift)
+        self._drift_timer.start(1000)
+
+    def _tick_drift(self) -> None:
+        self._drift = (self._drift + 0.033) % 1.0
+        self.update(0, 0, DESIGN_W, DESIGN_H)
 
     def _animate_particles(self) -> None:
         for p in self._particles:
@@ -55,13 +64,14 @@ class HolographicScene(QGraphicsScene):
 
     def drawBackground(self, painter: QPainter, rect: QRectF) -> None:
         grad = QLinearGradient(0.0, 0.0, 0.0, DESIGN_H)
-        grad.setColorAt(0.0, QColor(0, 0, 0))
-        grad.setColorAt(0.35, QColor(2, 2, 18))
-        grad.setColorAt(0.65, QColor(0, 0, 40))
-        grad.setColorAt(1.0, QColor(0, 0, 20))
+        d = self._drift
+        grad.setColorAt(0.0, QColor(5, 7, 13))
+        grad.setColorAt(0.35 + d * 0.05, QColor(2 + int(d * 8), 2, 18 + int(d * 12)))
+        grad.setColorAt(0.65 - d * 0.05, QColor(0, 0, 35 + int(d * 10)))
+        grad.setColorAt(1.0, QColor(5, 7, 13))
         painter.fillRect(rect, grad)
 
-        grid_pen = QPen(QColor(0, 243, 255, 10), 1.0)
+        grid_pen = QPen(QColor(0, 245, 255, 6), 1.0)
         painter.setPen(grid_pen)
         grid_sz = 60
         for x in range(0, int(DESIGN_W) + 1, grid_sz):
@@ -69,7 +79,7 @@ class HolographicScene(QGraphicsScene):
         for y in range(0, int(DESIGN_H) + 1, grid_sz):
             painter.drawLine(0, y, int(DESIGN_W), y)
 
-        circuit_pen = QPen(QColor(0, 243, 255, 30), 1.0)
+        circuit_pen = QPen(QColor(0, 245, 255, 22), 1.0)
         painter.setPen(circuit_pen)
         painter.drawLine(80, 150, 280, 150)
         painter.drawLine(280, 150, 320, 190)

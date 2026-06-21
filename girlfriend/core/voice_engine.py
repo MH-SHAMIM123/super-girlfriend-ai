@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from typing import Callable, Iterable, Optional, Sequence
+from typing import Callable, Iterable, Optional, Sequence, Union
 
 from girlfriend.core.listener import VoiceListener
 from girlfriend.core.speaker import Speaker
@@ -19,7 +19,37 @@ _DEFAULT_WAKE_PHRASES: tuple[str, ...] = (
     "super girlfriend",
     "hey girlfriend",
     "girlfriend",
+    "হেই সুপার গার্লফ্রেন্ড",
 )
+
+
+def _create_speaker(
+    *,
+    tts_engine: str,
+    tts_voice: str,
+    tts_rate: int,
+    tts_volume: float,
+    on_start: Optional[Callable[[str], None]],
+    on_done: Optional[Callable[[str], None]],
+) -> Union[Speaker, "EdgeSpeaker"]:
+    engine = (tts_engine or "pyttsx3").strip().lower()
+    if engine == "edge":
+        from girlfriend.core.edge_speaker import EdgeSpeaker
+
+        rate_pct = max(-50, min(50, int((tts_rate - 178) / 2)))
+        return EdgeSpeaker(
+            voice=tts_voice or "bn-BD-NabanitaNeural",
+            rate=f"{rate_pct:+d}%",
+            volume=tts_volume,
+            on_start=on_start,
+            on_done=on_done,
+        )
+    return Speaker(
+        rate=tts_rate,
+        volume=tts_volume,
+        on_start=on_start,
+        on_done=on_done,
+    )
 
 
 class VoiceEngine:
@@ -36,6 +66,8 @@ class VoiceEngine:
         language: str = "en-US",
         stt_engine: str = "auto",
         vosk_model_path: Optional[str] = None,
+        tts_engine: str = "pyttsx3",
+        tts_voice: str = "bn-BD-NabanitaNeural",
         tts_rate: int = 178,
         tts_volume: float = 0.95,
         enable_microphone: bool = True,
@@ -46,9 +78,11 @@ class VoiceEngine:
         phrases: Iterable[str] = wake_phrases or _DEFAULT_WAKE_PHRASES
         self.wake_detector = WakeWordDetector(phrases=tuple(phrases))
 
-        self.speaker = Speaker(
-            rate=tts_rate,
-            volume=tts_volume,
+        self.speaker = _create_speaker(
+            tts_engine=tts_engine,
+            tts_voice=tts_voice,
+            tts_rate=tts_rate,
+            tts_volume=tts_volume,
             on_start=on_tts_start,
             on_done=on_tts_done,
         )
@@ -115,6 +149,7 @@ class VoiceEngine:
             if not command:
                 logger.debug("Wake detected with empty payload.")
                 return
+            logger.debug("Voice command accepted: %s", command[:120])
             self._executor.submit(self._safe_dispatch, command, on_command_text)
 
         if self.listener is None:

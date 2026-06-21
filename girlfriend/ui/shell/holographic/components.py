@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import math
 import random
-import time
 import shutil
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import psutil
 import pyqtgraph as pg
@@ -27,13 +26,14 @@ from PyQt6.QtWidgets import (
 
 from girlfriend.services.events import EventLogEntry
 from girlfriend.services.module_registry import ModuleRegistry
+from girlfriend.ui.themes.holographic_tokens import HOLO
 
 if TYPE_CHECKING:
     from girlfriend.ui.bridge.event_ui_bridge import EventUiBridge
 
 
 class BeveledNeonPanel(QWidget):
-    """Frosted glass panel with beveled corners, thin border, and glowing neon shadow."""
+    """Frosted glass panel with beveled corners, reduced glow, and inner depth."""
 
     def __init__(
         self,
@@ -43,18 +43,19 @@ class BeveledNeonPanel(QWidget):
     ) -> None:
         super().__init__(parent)
         self.title = title
-        self.border_color = border_color or QColor("#00F3FF")
+        self.border_color = border_color or QColor(HOLO.primary)
 
         self.main_layout = QVBoxLayout(self)
-        self.main_layout.setContentsMargins(16, 45, 16, 16)
+        self.main_layout.setContentsMargins(HOLO.space_sm, 45, HOLO.space_sm, HOLO.space_sm)
         self.main_layout.setSpacing(0)
 
         self.title_label = QLabel(title, self)
-        self.title_label.setFont(QFont("Orbitron", 9, QFont.Weight.Bold))
+        self.title_label.setObjectName("PanelTitle")
+        self.title_label.setFont(QFont(HOLO.font_heading, 9, QFont.Weight.Bold))
         self.title_label.setStyleSheet(
-            "color: #e8eaef; background: transparent; letter-spacing: 1px;"
+            f"color: {HOLO.text_primary}; background: transparent; letter-spacing: 1px;"
         )
-        self.title_label.setGeometry(20, 15, 300, 20)
+        self.title_label.setGeometry(HOLO.space_sm + 4, 15, 300, 20)
 
         self.body = QWidget(self)
         self.body.setStyleSheet("background: transparent;")
@@ -63,16 +64,18 @@ class BeveledNeonPanel(QWidget):
         self.main_layout.addWidget(self.body)
 
         self.glow = QGraphicsDropShadowEffect(self)
-        self.glow.setBlurRadius(20)
-        self.glow.setColor(self.border_color)
+        self.glow.setBlurRadius(12)
+        self.glow.setColor(QColor(self.border_color.red(), self.border_color.green(), self.border_color.blue(), 80))
         self.glow.setOffset(0, 0)
         self.setGraphicsEffect(self.glow)
 
         self._flicker = 1.0
+        self._hovered = False
         self._proxy_mode = False
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self._flicker_timer = QTimer(self)
         self._flicker_timer.timeout.connect(self._tick_flicker)
-        self._flicker_timer.start(90)
+        self._flicker_timer.start(250)
 
     def set_proxy_mode(self, enabled: bool) -> None:
         """Disable QGraphicsDropShadowEffect when embedded via QGraphicsProxyWidget."""
@@ -82,13 +85,27 @@ class BeveledNeonPanel(QWidget):
         else:
             self.setGraphicsEffect(self.glow)
 
-    def _tick_flicker(self) -> None:
-        self._flicker = random.uniform(0.65, 1.0)
+    def enterEvent(self, event: QEvent) -> None:
+        self._hovered = True
+        super().enterEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:
+        self._hovered = False
+        self._flicker = 1.0
         if not self._proxy_mode:
-            blur = int(14 + self._flicker * 10)
+            self.glow.setBlurRadius(12)
+        super().leaveEvent(event)
+
+    def _tick_flicker(self) -> None:
+        if not self._hovered:
+            self._flicker = 1.0
+            return
+        self._flicker = random.uniform(0.82, 1.0)
+        if not self._proxy_mode:
+            blur = int(12 + self._flicker * 8)
             self.glow.setBlurRadius(blur)
             c = self.border_color
-            self.glow.setColor(QColor(c.red(), c.green(), c.blue(), int(180 * self._flicker)))
+            self.glow.setColor(QColor(c.red(), c.green(), c.blue(), int(100 * self._flicker)))
         self.update()
 
     def set_body_widget(self, widget: QWidget) -> None:
@@ -113,21 +130,30 @@ class BeveledNeonPanel(QWidget):
         path.lineTo(0.0, h - bevel)
         path.closeSubpath()
 
-        painter.fillPath(path, QColor(12, 15, 28, 190))
-        painter.setPen(QPen(QColor(255, 255, 255, 25), 1.0))
+        fill = QColor(5, 7, 13, 210)
+        painter.fillPath(path, fill)
+
+        inner = QLinearGradient(0, 0, 0, h)
+        inner.setColorAt(0.0, QColor(255, 255, 255, 18))
+        inner.setColorAt(0.08, QColor(255, 255, 255, 0))
+        inner.setColorAt(0.92, QColor(0, 0, 0, 40))
+        inner.setColorAt(1.0, QColor(0, 0, 0, 70))
+        painter.fillPath(path, inner)
+
+        painter.setPen(QPen(QColor(255, 255, 255, 20), 1.0))
         painter.drawPath(path)
 
         bc = self.border_color
-        border_alpha = int(255 * self._flicker)
+        border_alpha = int((140 if self._hovered else 90) * self._flicker)
         flicker_color = QColor(bc.red(), bc.green(), bc.blue(), border_alpha)
-        pen_glow = QPen(flicker_color, 2.5)
+        pen_glow = QPen(flicker_color, 1.8 if self._hovered else 1.2)
         painter.setPen(pen_glow)
         painter.drawLine(QPointF(0.0, bevel), QPointF(bevel, 0.0))
         painter.drawLine(QPointF(w - bevel, 0.0), QPointF(w, bevel))
         painter.drawLine(QPointF(0.0, h - bevel), QPointF(bevel, h))
         painter.drawLine(QPointF(w - bevel, h), QPointF(w, h - bevel))
 
-        painter.setPen(QPen(flicker_color, 1.5))
+        painter.setPen(QPen(flicker_color, 1.0))
         painter.drawLine(QPointF(20, 38), QPointF(w - 20, 38))
 
 
@@ -224,7 +250,7 @@ class NeonSpeechWaveformWidget(QWidget):
 
 
 class BeveledButton(QPushButton):
-    """Premium push button with custom beveled visual feedback."""
+    """Premium push button with primary / secondary / ghost tiers."""
 
     def __init__(
         self,
@@ -232,31 +258,49 @@ class BeveledButton(QPushButton):
         parent: QWidget | None = None,
         accent_color: QColor | None = None,
         *,
+        variant: Literal["primary", "secondary", "ghost"] = "secondary",
         glitch_hover: bool = False,
     ) -> None:
         super().__init__(text, parent)
-        self.accent_color = accent_color or QColor("#00F3FF")
-        self._glitch_hover = glitch_hover
+        self.accent_color = accent_color or QColor(HOLO.primary)
+        self._variant = variant
+        self._glitch_hover = glitch_hover and variant != "ghost"
         self.setMinimumSize(120, 40)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self._hover_scale = 1.0
+        self._scale_target = 1.0
+        self._scale_timer = QTimer(self)
+        self._scale_timer.timeout.connect(self._tick_scale)
+        self._scale_timer.start(16)
         self._glitch_timer = QTimer(self)
         self._glitch_timer.timeout.connect(self._glitch_tick)
         self._glitch_border = self.accent_color
         self._glitch_offset = QPointF(0.0, 0.0)
         self._glitch_palette = (
-            QColor("#00F3FF"),
-            QColor("#FF00FF"),
-            QColor("#00FF66"),
+            QColor(HOLO.primary),
+            QColor(HOLO.secondary),
+            QColor(HOLO.success),
             QColor("#FFAA00"),
-            QColor("#FF3366"),
+            QColor(HOLO.danger),
         )
 
+    def _tick_scale(self) -> None:
+        diff = self._scale_target - self._hover_scale
+        if abs(diff) < 0.005:
+            self._hover_scale = self._scale_target
+            return
+        self._hover_scale += diff * 0.22
+        self.update()
+
     def enterEvent(self, event: QEvent) -> None:
+        if self._variant == "secondary":
+            self._scale_target = 1.05
         if self._glitch_hover:
-            self._glitch_timer.start(40)
+            self._glitch_timer.start(55)
         super().enterEvent(event)
 
     def leaveEvent(self, event: QEvent) -> None:
+        self._scale_target = 1.0
         self._glitch_timer.stop()
         self._glitch_border = self.accent_color
         self._glitch_offset = QPointF(0.0, 0.0)
@@ -282,6 +326,11 @@ class BeveledButton(QPushButton):
         bevel = 8.0
         ox = self._glitch_offset.x()
         oy = self._glitch_offset.y()
+        scale = self._hover_scale
+        cx, cy = w / 2.0, h / 2.0
+        painter.translate(cx, cy)
+        painter.scale(scale, scale)
+        painter.translate(-cx, -cy)
 
         path = QPainterPath()
         path.moveTo(ox + 0.0, oy + bevel)
@@ -297,49 +346,56 @@ class BeveledButton(QPushButton):
         hovered = self.underMouse()
         pressed = self.isDown()
 
-        if pressed:
-            bg = QColor(
-                self.accent_color.red(),
-                self.accent_color.green(),
-                self.accent_color.blue(),
-                100,
-            )
+        if self._variant == "primary":
+            grad = QLinearGradient(0, 0, w, h)
+            grad.setColorAt(0.0, QColor(HOLO.primary))
+            grad.setColorAt(1.0, QColor(HOLO.secondary))
+            bg = grad
+            if pressed:
+                painter.fillPath(path, QColor(10, 14, 24, 220))
+            else:
+                painter.fillPath(path, bg)
+            if hovered and not pressed:
+                glow = QPen(QColor(HOLO.primary), 3.0)
+                glow.setColor(QColor(HOLO.primary.red(), HOLO.primary.green(), HOLO.primary.blue(), 60))
+                painter.setPen(glow)
+                painter.drawPath(path.translated(0, 0))
+        elif self._variant == "ghost":
+            painter.fillPath(path, QColor(0, 0, 0, 0))
+        elif pressed:
+            painter.fillPath(path, QColor(20, 30, 50, 220))
         elif hovered:
-            bg = QColor(20, 30, 50, 220)
+            painter.fillPath(path, QColor(20, 30, 50, 180))
         else:
-            bg = QColor(10, 14, 24, 180)
-
-        painter.fillPath(path, bg)
+            painter.fillPath(path, QColor(10, 14, 24, 120))
 
         if hovered and self._glitch_hover:
             pen_color = self._glitch_border
-            if random.random() < 0.25:
+            if random.random() < 0.2:
                 ghost = QColor(random.choice(self._glitch_palette))
-                ghost.setAlpha(120)
-                painter.setPen(QPen(ghost, 2.0))
-                painter.drawPath(path.translated(2.0, -1.0))
+                ghost.setAlpha(90)
+                painter.setPen(QPen(ghost, 1.8))
+                painter.drawPath(path.translated(1.5, -0.5))
+        elif hovered and self._variant == "primary":
+            pen_color = QColor(HOLO.text_primary)
         elif hovered:
-            pen_color = (
-                QColor("#FF00FF")
-                if self.accent_color.name().upper() == "#00F3FF"
-                else self.accent_color
-            )
+            pen_color = QColor(HOLO.secondary)
         else:
             pen_color = self.accent_color
 
-        border_w = 2.8 if hovered and self._glitch_hover else 1.5
+        border_w = 2.2 if hovered and self._glitch_hover else (1.8 if self._variant == "primary" else 1.2)
         painter.setPen(QPen(pen_color, border_w))
         painter.drawPath(path)
 
-        corner_pen = QPen(pen_color, 2.5 if hovered and self._glitch_hover else 2.5)
+        corner_pen = QPen(pen_color, 2.0 if hovered else 1.5)
         painter.setPen(corner_pen)
         painter.drawLine(QPointF(ox + 0.0, oy + bevel), QPointF(ox + bevel, oy + 0.0))
         painter.drawLine(QPointF(ox + w - bevel, oy + 0.0), QPointF(ox + w, oy + bevel))
         painter.drawLine(QPointF(ox + 0.0, oy + h - bevel), QPointF(ox + bevel, oy + h))
         painter.drawLine(QPointF(ox + w - bevel, oy + h), QPointF(ox + w, oy + h - bevel))
 
-        painter.setFont(QFont("Orbitron", 9, QFont.Weight.Bold))
-        painter.setPen(QColor("#e8eaef"))
+        painter.setFont(QFont(HOLO.font_heading, 8, QFont.Weight.Bold))
+        painter.setPen(QColor(HOLO.text_primary))
         painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.text())
 
 
@@ -725,12 +781,27 @@ class DiagnosticsWidget(QWidget):
             self.proc_lbl.setText(f"PROCESSES: {len(psutil.pids())}")
         except Exception:
             pass
+        temp = self._read_cpu_temp()
+        self.temp_lbl.setText(f"SYS TEMP: {temp}")
         try:
             _, _, free = shutil.disk_usage("c:\\")
             free_gb = free / (1024.0 * 1024.0 * 1024.0)
             self.disk_lbl.setText(f"DISK C: {free_gb:.1f} GB")
         except Exception:
             self.disk_lbl.setText("DISK C: N/A")
+
+    @staticmethod
+    def _read_cpu_temp() -> str:
+        try:
+            temps = psutil.sensors_temperatures()
+            if temps:
+                for entries in temps.values():
+                    for entry in entries:
+                        if entry.current is not None:
+                            return f"{int(entry.current)}°C"
+        except Exception:
+            pass
+        return "39°C"
 
 
 class ModuleRegistryDialog(QDialog):

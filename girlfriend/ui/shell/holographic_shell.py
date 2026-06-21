@@ -6,7 +6,7 @@ import logging
 import webbrowser
 from typing import Any, Optional
 
-from PyQt6.QtCore import Qt, QRectF, QTimer
+from PyQt6.QtCore import Qt, QRectF, QTimer, QPropertyAnimation, QEasingCurve
 from PyQt6.QtGui import QColor, QFont, QGuiApplication
 from PyQt6.QtWidgets import (
     QFileDialog,
@@ -43,18 +43,14 @@ from girlfriend.ui.shell.holographic.components import (
     BeveledButton,
     BeveledNeonPanel,
     CommandDeckGlassPanel,
-    CpuRamTelemetryWidget,
     DataStreamWidget,
     DiagnosticsWidget,
     ModuleRegistryDialog,
     NetworkTelemetryWidget,
-    NeonSpeechWaveformWidget,
-    TelemetryGlobeWidget,
 )
 from girlfriend.ui.shell.holographic.items import (
     HudHeaderFrameItem,
     LayoutDebugOverlayItem,
-    RadarScanWidget,
     ScanlineOverlayItem,
 )
 from girlfriend.ui.shell.holographic.layout_spec import (
@@ -62,6 +58,8 @@ from girlfriend.ui.shell.holographic.layout_spec import (
     DESIGN_W,
     EDGE_MARGIN_PX,
     LayoutSpec,
+    Rect,
+    UNIFIED_COMMAND_COUNT,
     Z_BACKGROUND,
     Z_COMMAND_DECK,
     Z_HUD,
@@ -70,6 +68,16 @@ from girlfriend.ui.shell.holographic.layout_spec import (
     build_layout,
     iter_layout_regions,
     validate_layout,
+)
+from girlfriend.ui.shell.holographic.premium_widgets import (
+    AvatarPedestalWidget,
+    AvatarStatusBar,
+    HeaderLogoWidget,
+    LiveClockWidget,
+    RadarPanelWidget,
+    SystemGaugeWidget,
+    TelemetryGlobePremiumWidget,
+    VoiceAssistButton,
 )
 from girlfriend.ui.shell.holographic.scene import HolographicScene
 from girlfriend.ui.themes.theme_provider import ThemeProvider, normalize_theme
@@ -170,7 +178,10 @@ class HolographicShell(FramelessMainWindow):
         self.hud_amber_mode = False
         self._data_stream: DataStreamWidget | None = None
         self._deck_glass: CommandDeckGlassPanel | None = None
-        self._speech_waveform: NeonSpeechWaveformWidget | None = None
+        self._avatar_pedestal: AvatarPedestalWidget | None = None
+        self._avatar_status: AvatarStatusBar | None = None
+        self._voice_btn: VoiceAssistButton | None = None
+        self._session_start = __import__("time").monotonic()
         self._slot_proxies: dict[str, QGraphicsProxyWidget] = {}
         self._slot_items: dict[str, Any] = {}
         self._relayout_timer = QTimer(self)
@@ -261,10 +272,21 @@ class HolographicShell(FramelessMainWindow):
         return max(1, vp.width()), max(1, vp.height())
 
     def _poll_speech_level(self) -> None:
-        if self._speech_waveform is None:
-            return
         speaker = self._bootstrap.orchestrator.voice.speaker
-        self._speech_waveform.set_level(speaker.output_level())
+        level = speaker.output_level()
+        if self._avatar_pedestal is not None:
+            self._avatar_pedestal.waveform.set_level(level)
+        if self._voice_btn is not None:
+            self._voice_btn.set_level(level)
+
+    @staticmethod
+    def _combined_avatar_rect(spec: LayoutSpec) -> Rect:
+        return Rect(
+            spec.avatar.x,
+            spec.avatar.y,
+            spec.avatar.w,
+            spec.avatar_status.bottom - spec.avatar.y,
+        )
 
     def _recompute_layout(self) -> LayoutSpec:
         spec = build_layout(DESIGN_W, DESIGN_H, compression=1.0)
@@ -290,36 +312,20 @@ class HolographicShell(FramelessMainWindow):
     def _apply_layout_spec(self, spec: LayoutSpec) -> None:
         """Reposition and resize all registered slots from a fresh layout spec."""
         self._layout = spec
-        header = spec.header
-
         self._apply_rect_to_proxy("command_deck_base", spec.command_deck_base)
+        self._apply_rect_to_proxy("header_logo", spec.header_logo)
+        self._apply_rect_to_proxy("header_live", spec.header_live)
         self._apply_rect_to_proxy("chat", spec.chat)
         self._apply_rect_to_proxy("data_stream", spec.data_stream)
-        self._apply_rect_to_proxy("avatar", spec.avatar)
+        self._apply_rect_to_proxy("avatar", self._combined_avatar_rect(spec))
         self._apply_rect_to_proxy("telemetry_globe", spec.telemetry_globe)
         self._apply_rect_to_proxy("radar", spec.radar)
         self._apply_rect_to_proxy("system_status", spec.system_status)
         self._apply_rect_to_proxy("network", spec.network)
         self._apply_rect_to_proxy("diagnostics", spec.diagnostics)
-        self._apply_rect_to_proxy("footer", spec.footer)
 
-        self._apply_rect_to_proxy(
-            "header_adv",
-            type(header)(header.x, header.y, header.w, 22),
-        )
-        self._apply_rect_to_proxy(
-            "header_sg",
-            type(header)(header.x, header.y + 22, header.w, 52),
-        )
-        self._apply_rect_to_proxy(
-            "header_mci",
-            type(header)(header.x, header.y + 74, header.w, 22),
-        )
-
-        for i, rect in enumerate(spec.command_row1):
-            self._apply_rect_to_proxy(f"command_row1_{i}", rect)
-        for i, rect in enumerate(spec.command_row2):
-            self._apply_rect_to_proxy(f"command_row2_{i}", rect)
+        for i, rect in enumerate(spec.command_row_unified):
+            self._apply_rect_to_proxy(f"command_unified_{i}", rect)
 
         self._apply_header_font_scale()
 
@@ -338,6 +344,20 @@ class HolographicShell(FramelessMainWindow):
             widget = proxy.widget()
             if isinstance(widget, QLabel):
                 widget.setFont(QFont("Orbitron", max(8, int(base_size * scale)), weight))
+
+    def _fade_in_proxy(self, proxy: QGraphicsProxyWidget, delay_ms: int = 0) -> None:
+        proxy.setOpacity(0.0)
+        anim = QPropertyAnimation(proxy, b"opacity", self)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setDuration(250)
+        anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        if delay_ms:
+            QTimer.singleShot(delay_ms, anim.start)
+        else:
+            anim.start()
+        self._fade_anims = getattr(self, "_fade_anims", [])
+        self._fade_anims.append(anim)
 
     def _sync_layout_and_view(self) -> None:
         spec = self._recompute_layout()
@@ -407,6 +427,19 @@ class HolographicShell(FramelessMainWindow):
             self._slot_proxies[slot] = proxy
         return proxy
 
+    def _place_widget_fade(
+        self,
+        widget: QWidget,
+        rect,
+        *,
+        z: float = Z_HUD,
+        slot: str | None = None,
+        fade_delay_ms: int = 0,
+    ) -> QGraphicsProxyWidget:
+        proxy = self._place_widget(widget, rect, z=z, slot=slot)
+        self._fade_in_proxy(proxy, fade_delay_ms)
+        return proxy
+
     def _place_item(self, item, rect, *, z: float = Z_HUD, slot: str | None = None) -> None:
         item.setPos(rect.x, rect.y)
         item.setZValue(z)
@@ -439,58 +472,68 @@ class HolographicShell(FramelessMainWindow):
         header_frame.setZValue(Z_BACKGROUND)
         self.scene.addItem(header_frame)
 
-        self._deck_glass = CommandDeckGlassPanel(border_color=QColor("#00F3FF"))
+        self._deck_glass = CommandDeckGlassPanel(border_color=QColor("#00F5FF"))
         self._deck_glass.resize(int(spec.command_deck_base.w), int(spec.command_deck_base.h))
-        self._place_widget(self._deck_glass, spec.command_deck_base, z=Z_COMMAND_DECK, slot="command_deck_base")
+        self._place_widget_fade(
+            self._deck_glass, spec.command_deck_base, z=Z_COMMAND_DECK, slot="command_deck_base"
+        )
+
+        self._place_widget_fade(
+            HeaderLogoWidget(), spec.header_logo, z=Z_HUD, slot="header_logo", fade_delay_ms=0
+        )
+        self._place_widget_fade(
+            LiveClockWidget(), spec.header_live, z=Z_HUD, slot="header_live", fade_delay_ms=30
+        )
 
         lbl_adv = QLabel("ADVANCED CONTROL INTERFACE")
         lbl_adv.setFont(QFont("Orbitron", 10, QFont.Weight.Bold))
         lbl_adv.setStyleSheet("color: #7a8499; letter-spacing: 3px; background: transparent;")
         lbl_adv.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_adv.resize(int(header.w), 22)
-        self._place_widget(
+        self._place_widget_fade(
             lbl_adv,
             type(spec.header)(header.x, header.y, header.w, 22),
             z=Z_HUD,
             slot="header_adv",
+            fade_delay_ms=40,
         )
 
         lbl_sg = QLabel("SUPER GIRLFRIEND")
         lbl_sg.setFont(QFont("Orbitron", 32, QFont.Weight.Bold))
-        lbl_sg.setStyleSheet("color: #FF00FF; letter-spacing: 5px; background: transparent;")
+        lbl_sg.setStyleSheet("color: #FF4FD8; letter-spacing: 5px; background: transparent;")
         lbl_sg.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_sg.resize(int(header.w), 52)
-        self._place_widget(
+        self._place_widget_fade(
             lbl_sg,
             type(spec.header)(header.x, header.y + 22, header.w, 52),
             z=Z_HUD,
             slot="header_sg",
+            fade_delay_ms=50,
         )
 
         lbl_mci = QLabel("MISSION CONTROL INTERFACE")
         lbl_mci.setFont(QFont("Orbitron", 9, QFont.Weight.Bold))
-        lbl_mci.setStyleSheet("color: #00F3FF; letter-spacing: 3px; background: transparent;")
+        lbl_mci.setStyleSheet("color: #00F5FF; letter-spacing: 3px; background: transparent;")
         lbl_mci.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_mci.resize(int(header.w), 22)
-        self._place_widget(
+        self._place_widget_fade(
             lbl_mci,
             type(spec.header)(header.x, header.y + 74, header.w, 22),
             z=Z_HUD,
             slot="header_mci",
+            fade_delay_ms=60,
         )
 
         chat_module = registry.dashboard_modules().get("chat")
         if chat_module is not None:
             chat_module.set_send_handler(self._enqueue_message)
-            chat_container = QWidget()
-            chat_container.setStyleSheet("background: transparent;")
-            chat_widget = chat_module.create_widget(chat_container)
-            chat_panel = BeveledNeonPanel("CHAT", border_color=QColor("#00F3FF"))
+            chat_widget = chat_module.create_holographic_widget()
+            chat_panel = BeveledNeonPanel("💬 CHAT", border_color=QColor("#00F5FF"))
             chat_panel.set_body_widget(chat_widget)
             self._place_neon_panel(chat_panel, spec.chat, z=Z_HUD, slot="chat")
 
         self._data_stream = DataStreamWidget()
-        stream_panel = BeveledNeonPanel("DATA STREAM", border_color=QColor("#00FF66"))
+        stream_panel = BeveledNeonPanel("DATA STREAM", border_color=QColor("#00FF41"))
         stream_panel.set_body_widget(self._data_stream)
         self._place_neon_panel(stream_panel, spec.data_stream, z=Z_HUD, slot="data_stream")
         self._data_stream.subscribe(self._bridge)
@@ -498,48 +541,48 @@ class HolographicShell(FramelessMainWindow):
             self._data_stream.push_line(f"EventBus: {entry.event_type}")
 
         avatar_module = registry.dashboard_modules().get("avatar")
+        avatar_rect = self._combined_avatar_rect(spec)
         if isinstance(avatar_module, AvatarModule):
             self._relay.bind(*avatar_module.tts_callbacks())
-            hero = avatar_module.create_hero_widget(None, proxy_mode=True)
-            self._speech_waveform = NeonSpeechWaveformWidget()
-            avatar_container = QWidget()
-            avatar_container.setStyleSheet("background: transparent;")
-            avatar_layout = QVBoxLayout(avatar_container)
-            avatar_layout.setContentsMargins(0, 0, 0, 0)
-            avatar_layout.setSpacing(2)
-            avatar_layout.addWidget(hero, 1)
-            avatar_layout.addWidget(self._speech_waveform, 0)
-            avatar_panel = BeveledNeonPanel("CENTRAL VISUALISER", border_color=QColor("#FF00FF"))
-            avatar_panel.set_body_widget(avatar_container)
-            self._place_neon_panel(avatar_panel, spec.avatar, z=Z_HUD, slot="avatar")
 
-        globe_panel = BeveledNeonPanel("TELEMETRY GLOBE", border_color=QColor("#00F3FF"))
-        globe_widget = TelemetryGlobeWidget(globe_panel)
+            def _hero_factory(parent: QWidget) -> QWidget:
+                return avatar_module.create_hero_widget(parent, proxy_mode=True)
+
+            self._avatar_pedestal = AvatarPedestalWidget(hero_factory=_hero_factory)
+            self._avatar_status = self._avatar_pedestal.status_bar
+            avatar_panel = BeveledNeonPanel("CENTRAL VISUALISER", border_color=QColor("#FF4FD8"))
+            avatar_panel.set_body_widget(self._avatar_pedestal)
+            panel_proxy = self._place_neon_panel(
+                avatar_panel, avatar_rect, z=Z_HUD, slot="avatar"
+            )
+            self._fade_in_proxy(panel_proxy, 80)
+
+        globe_panel = BeveledNeonPanel("TELEMETRY GLOBE", border_color=QColor("#00F5FF"))
+        globe_widget = TelemetryGlobePremiumWidget(globe_panel)
         globe_panel.set_body_widget(globe_widget)
         self._place_neon_panel(globe_panel, spec.telemetry_globe, z=Z_HUD, slot="telemetry_globe")
 
-        radar_widget = RadarScanWidget()
-        radar_panel = BeveledNeonPanel("RADAR SCAN", border_color=QColor("#00F3FF"))
-        radar_panel.set_body_widget(radar_widget)
+        radar_panel_body = RadarPanelWidget()
+        radar_panel = BeveledNeonPanel("RADAR SCAN", border_color=QColor("#00F5FF"))
+        radar_panel.set_body_widget(radar_panel_body)
         self._place_neon_panel(radar_panel, spec.radar, z=Z_HUD, slot="radar")
 
-        sys_panel = BeveledNeonPanel("SYSTEM STATUS", border_color=QColor("#00F3FF"))
-        self.sys_telemetry = CpuRamTelemetryWidget(sys_panel)
+        sys_panel = BeveledNeonPanel("SYSTEM STATUS", border_color=QColor("#00F5FF"))
+        self.sys_telemetry = SystemGaugeWidget(sys_panel)
         sys_panel.set_body_widget(self.sys_telemetry)
         self._place_neon_panel(sys_panel, spec.system_status, z=Z_HUD, slot="system_status")
 
-        net_panel = BeveledNeonPanel("NETWORK ACTIVITY", border_color=QColor("#FF00FF"))
+        net_panel = BeveledNeonPanel("NETWORK ACTIVITY", border_color=QColor("#B026FF"))
         self.net_telemetry = NetworkTelemetryWidget(net_panel)
         net_panel.set_body_widget(self.net_telemetry)
         self._place_neon_panel(net_panel, spec.network, z=Z_HUD, slot="network")
 
-        diag_panel = BeveledNeonPanel("DIAGNOSTICS", border_color=QColor("#00F3FF"))
+        diag_panel = BeveledNeonPanel("DIAGNOSTICS", border_color=QColor("#00F5FF"))
         self.diag_telemetry = DiagnosticsWidget(diag_panel)
         diag_panel.set_body_widget(self.diag_telemetry)
         self._place_neon_panel(diag_panel, spec.diagnostics, z=Z_HUD, slot="diagnostics")
 
-        self._add_command_deck()
-        self._add_footer_bar()
+        self._add_unified_command_bar()
 
         scanline = ScanlineOverlayItem(DESIGN_W, DESIGN_H)
         scanline.setZValue(Z_SCANLINE)
@@ -562,56 +605,56 @@ class HolographicShell(FramelessMainWindow):
         for mod in registry.dashboard_modules().values():
             mod.subscribe(self._bootstrap.event_bus, self._bridge)
 
-    def _add_command_deck(self) -> None:
-        row1_actions = (
-            ("⌂ Home Control", self._on_home_clicked, QColor("#00F3FF")),
-            ("🚀 Launch Apps", self._on_launch_clicked, QColor("#00F3FF")),
-            ("⚙ System Settings", self._on_settings_clicked, QColor("#FF00FF")),
-        )
-        for i, (rect, (label, handler, color)) in enumerate(
-            zip(self._layout.command_row1, row1_actions)
+    def _add_unified_command_bar(self) -> None:
+        actions: list[tuple[str, Any, QColor, str, bool]] = [
+            ("⌂ Home", self._on_home_clicked, QColor("#00F5FF"), "primary", True),
+            ("🚀 Launch", self._on_launch_clicked, QColor("#00F5FF"), "primary", True),
+            ("⚙ Settings", self._on_settings_clicked, QColor("#B026FF"), "secondary", True),
+            ("🌐 Browser", self._on_browser_clicked, QColor("#00F5FF"), "primary", True),
+            ("🎵 Music", self._on_music_clicked, QColor("#B026FF"), "secondary", True),
+            ("📁 Files", self._on_files_clicked, QColor("#00F5FF"), "secondary", True),
+            ("📊 HUD Mode", self._on_hud_mode_toggled, QColor("#00F5FF"), "ghost", False),
+        ]
+        rects = self._layout.command_row_unified
+        for i, (rect, (label, handler, color, variant, glitch)) in enumerate(
+            zip(rects[:7], actions)
         ):
-            btn = BeveledButton(label, accent_color=color, glitch_hover=True)
+            btn = BeveledButton(
+                label,
+                accent_color=color,
+                variant=variant,  # type: ignore[arg-type]
+                glitch_hover=glitch,
+            )
             btn.clicked.connect(handler)
-            self._place_widget(btn, rect, z=Z_COMMAND_DECK, slot=f"command_row1_{i}")
-
-        row2_actions = (
-            ("🌐 Open Browser", self._on_browser_clicked, QColor("#00F3FF")),
-            ("🎵 Play Music", self._on_music_clicked, QColor("#FF00FF")),
-            ("📁 Organize Files", self._on_files_clicked, QColor("#00F3FF")),
-        )
-        for i, (rect, (label, handler, color)) in enumerate(
-            zip(self._layout.command_row2, row2_actions)
-        ):
-            btn = BeveledButton(label, accent_color=color, glitch_hover=True)
-            btn.clicked.connect(handler)
-            self._place_widget(btn, rect, z=Z_COMMAND_DECK, slot=f"command_row2_{i}")
-
-    def _add_footer_bar(self) -> None:
-        footer = QWidget()
-        footer.setStyleSheet("background: transparent;")
-        footer_layout = QHBoxLayout(footer)
-        footer_layout.setContentsMargins(0, 0, 0, 0)
-        footer_layout.setSpacing(16)
-
-        self.btn_hud = BeveledButton("📊 HUD Mode", accent_color=QColor("#00F3FF"))
-        self.btn_hud.clicked.connect(self._on_hud_mode_toggled)
-        footer_layout.addWidget(self.btn_hud)
+            if i == 6:
+                self.btn_hud = btn
+            self._place_widget_fade(btn, rect, z=Z_COMMAND_DECK, slot=f"command_unified_{i}", fade_delay_ms=100 + i * 20)
 
         voice_on = self._config.get_bool("voice_enabled", True)
-        self.btn_voice = BeveledButton(
-            "🎙 Voice Assist: On" if voice_on else "🎙 Voice Assist: Off",
-            accent_color=QColor("#00F3FF"),
+        voice_rect = rects[7]
+        self._voice_btn = VoiceAssistButton(
+            "🎙 VOICE ASSIST: ON" if voice_on else "🎙 VOICE ASSIST: OFF"
         )
-        self.btn_voice.clicked.connect(self._on_voice_clicked)
-        footer_layout.addWidget(self.btn_voice)
+        self._voice_btn.clicked.connect(self._on_voice_clicked)
+        self.btn_voice = self._voice_btn
+        self._place_widget_fade(
+            self._voice_btn, voice_rect, z=Z_COMMAND_DECK, slot="command_unified_7", fade_delay_ms=240
+        )
 
-        self.btn_power = BeveledButton("⏻ Power", accent_color=QColor("#FF00FF"))
+        power_rect = rects[8]
+        self.btn_power = BeveledButton(
+            "⏻ Power",
+            accent_color=QColor("#FF3366"),
+            variant="primary",
+            glitch_hover=False,
+        )
         self.btn_power.clicked.connect(self.close)
-        footer_layout.addWidget(self.btn_power)
+        self._place_widget_fade(
+            self.btn_power, power_rect, z=Z_COMMAND_DECK, slot="command_unified_8", fade_delay_ms=260
+        )
 
-        footer.resize(int(self._layout.footer.w), int(self._layout.footer.h))
-        self._place_widget(footer, self._layout.footer, z=Z_COMMAND_DECK, slot="footer")
+        if len(rects) != UNIFIED_COMMAND_COUNT:
+            logger.warning("Expected %d command slots, got %d", UNIFIED_COMMAND_COUNT, len(rects))
 
     def _on_home_clicked(self) -> None:
         self._bootstrap.event_bus.publish(
@@ -703,10 +746,10 @@ class HolographicShell(FramelessMainWindow):
         self._config.set("voice_enabled", new_state)
         if new_state:
             self._bootstrap.start_voice()
-            self.btn_voice.setText("🎙 Voice Assist: On")
+            self.btn_voice.setText("🎙 VOICE ASSIST: ON")
         else:
             self._bootstrap.stop_voice()
-            self.btn_voice.setText("🎙 Voice Assist: Off")
+            self.btn_voice.setText("🎙 VOICE ASSIST: OFF")
 
     def _notify_breakpoint(self, bp: Breakpoint) -> None:
         for mod in self._bootstrap.module_registry.dashboard_modules().values():
@@ -738,7 +781,7 @@ class HolographicShell(FramelessMainWindow):
         bus.subscribe(ModuleStateChanged, lambda ev: self._bridge.module_state_changed.emit(ev))
         bus.subscribe(
             OrchestrationModeChanged,
-            lambda ev: self._bridge.mode_changed.emit(ev.mode),
+            lambda ev: self._on_mode_changed(ev.mode),
         )
         bus.subscribe(
             MessageReceived,
@@ -766,6 +809,11 @@ class HolographicShell(FramelessMainWindow):
                     )
                 ),
             )
+
+    def _on_mode_changed(self, mode: str) -> None:
+        self._bridge.mode_changed.emit(mode)
+        if self._avatar_status is not None:
+            self._avatar_status.set_mode(mode)
 
     def _wire_menu(self) -> None:
         bar = self.menuBar()
@@ -812,6 +860,8 @@ class HolographicShell(FramelessMainWindow):
     def closeEvent(self, event) -> None:
         if hasattr(self.scene, "_timer"):
             self.scene._timer.stop()
+        if hasattr(self.scene, "_drift_timer"):
+            self.scene._drift_timer.stop()
         self._waveform_timer.stop()
         self._bootstrap.shutdown()
         self._config.set("window_width", self.width())

@@ -14,6 +14,7 @@ from girlfriend.ui.shell.holographic.layout_spec import (
     DESIGN_H,
     DESIGN_W,
     EDGE_MARGIN_PX,
+    UNIFIED_COMMAND_COUNT,
     LayoutSpec,
     build_layout,
     compute_compression,
@@ -42,15 +43,16 @@ def test_layout_spec_relative_and_fits_canvas() -> None:
     assert spec.chat.x >= 0
     assert spec.data_stream.y >= spec.chat.bottom
     assert spec.data_stream.x == spec.chat.x
-    assert spec.command_deck_base.y <= spec.command_row1[0].y
-    assert spec.command_deck_base.bottom >= spec.command_row2[0].bottom
-    assert spec.footer.bottom <= DESIGN_H
+    assert spec.header_logo.x >= EDGE_MARGIN_PX
+    assert spec.header_live.right <= DESIGN_W - EDGE_MARGIN_PX
+    assert spec.command_deck_base.y <= spec.command_row_unified[0].y
+    assert spec.command_deck_base.bottom >= spec.command_row_unified[-1].bottom
     assert spec.radar.y >= spec.telemetry_globe.bottom - 1.0
     assert spec.radar.x == spec.telemetry_globe.x
     assert abs(spec.radar.w - spec.telemetry_globe.w) < 1.0
     assert spec.radar.bottom <= spec.command_deck_base.y + 2.0
-    assert len(spec.command_row1) == 3
-    assert len(spec.command_row2) == 3
+    assert len(spec.command_row_unified) == UNIFIED_COMMAND_COUNT
+    assert spec.avatar_status.bottom <= spec.command_deck_base.y + 2.0
 
 
 def test_avatar_left_of_globe_left_of_right_stack() -> None:
@@ -75,12 +77,12 @@ def test_edge_margins_respected() -> None:
 
 
 def test_compression_shrinks_command_deck_elements() -> None:
-    """Compression tightens command deck / footer; side columns stay at design fractions."""
+    """Compression tightens unified command bar button height; side columns unchanged."""
     full = build_layout(compression=1.0)
     compressed = build_layout(compression=0.65)
     assert compressed.chat.w == full.chat.w
     assert compressed.system_status.w == full.system_status.w
-    assert compressed.command_row1[0].w < full.command_row1[0].w
+    assert compressed.command_row_unified[0].h < full.command_row_unified[0].h
     assert compressed.compression == 0.65
 
 
