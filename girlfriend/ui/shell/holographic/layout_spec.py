@@ -7,6 +7,10 @@ from dataclasses import dataclass
 DESIGN_W = 1920
 DESIGN_H = 1080
 ASPECT_RATIO = DESIGN_W / DESIGN_H  # 16:9
+COMPRESSION_FLOOR = 0.55
+EDGE_MARGIN_PX = 20
+LEFT_COL_X_FRAC = 0.05
+SIDE_COL_W_FRAC = 0.17
 
 # Z-order layering for scene items and proxies
 Z_BACKGROUND = 0
@@ -40,6 +44,13 @@ class Rect:
         return Rect((canvas_w - self.w) / 2.0, self.y, self.w, self.h)
 
 
+def compute_compression(view_w: float, view_h: float) -> float:
+    """Return 0..1 scale factor from viewport size vs design resolution."""
+    if view_w <= 0 or view_h <= 0:
+        return 1.0
+    return min(1.0, view_w / DESIGN_W, view_h / DESIGN_H)
+
+
 def clamp_rect(
     r: Rect,
     canvas_w: float,
@@ -56,6 +67,16 @@ def clamp_rect(
     if y + h > canvas_h - margin:
         h = max(1.0, canvas_h - margin - y)
     return Rect(x, y, w, h)
+
+
+def rects_overlap(a: Rect, b: Rect, gap: float = 0.0) -> bool:
+    """Return True when two rects intersect (optional minimum gap)."""
+    return not (
+        a.right + gap <= b.x
+        or b.right + gap <= a.x
+        or a.bottom + gap <= b.y
+        or b.bottom + gap <= a.y
+    )
 
 
 @dataclass(frozen=True)
@@ -75,15 +96,21 @@ class LayoutSpec:
     command_row2: tuple[Rect, ...]
     radar: Rect
     footer: Rect
+    compression: float = 1.0
 
     @classmethod
-    def default(cls, width: float = DESIGN_W, height: float = DESIGN_H) -> "LayoutSpec":
-        return build_layout(width, height)
+    def default(
+        cls,
+        width: float = DESIGN_W,
+        height: float = DESIGN_H,
+        compression: float = 1.0,
+    ) -> "LayoutSpec":
+        return build_layout(width, height, compression=compression)
 
 
 def _clamp_spec(spec: LayoutSpec, w: float, h: float) -> LayoutSpec:
     """Apply clamp_rect to every slot in the spec."""
-    margin = min(w, h) * 0.004
+    margin = max(EDGE_MARGIN_PX, min(w, h) * 0.004)
     return LayoutSpec(
         header=clamp_rect(spec.header, w, h, margin),
         chat=clamp_rect(spec.chat, w, h, margin),
@@ -98,32 +125,78 @@ def _clamp_spec(spec: LayoutSpec, w: float, h: float) -> LayoutSpec:
         command_row2=tuple(clamp_rect(r, w, h, margin) for r in spec.command_row2),
         radar=clamp_rect(spec.radar, w, h, margin),
         footer=clamp_rect(spec.footer, w, h, margin),
+        compression=spec.compression,
     )
 
 
-def build_layout(width: float = DESIGN_W, height: float = DESIGN_H) -> LayoutSpec:
-    """
-    Build a 16:9 layout with bottom-anchored command deck, radar, and footer.
+def _resolve_center_row(
+    w: float,
+    h: float,
+    mx: float,
+    side_w: float,
+    gap_x: float,
+    content_top: float,
+    content_bottom: float,
+    c: float,
+) -> tuple[Rect, Rect]:
+    """Flex solver: avatar | globe in the band between left and right columns."""
+    left_right = mx + side_w
+    right_x = w - mx - side_w
+    middle_start = left_right + gap_x
+    middle_end = right_x - gap_x
+    middle_band = max(1.0, middle_end - middle_start)
 
-    All positions derive from fractions of ``width``/``height`` so the full HUD
-    fits inside the scene rect on any viewport scale.
+    avatar_share = 0.55
+    inner_gap = gap_x
+    usable = max(1.0, middle_band - inner_gap)
+    avatar_w = max(80.0 * c, usable * avatar_share)
+    globe_w = max(60.0 * c, usable - avatar_w)
+    total = avatar_w + inner_gap + globe_w
+    if total > middle_band:
+        scale = middle_band / total
+        avatar_w = max(60.0 * c, avatar_w * scale)
+        globe_w = max(50.0 * c, middle_band - inner_gap - avatar_w)
+
+    avatar_x = middle_start
+    globe_x = avatar_x + avatar_w + inner_gap
+    stack_h = content_bottom - content_top
+    avatar_h = max(120.0 * c, content_bottom - h * 0.167)
+    globe_h = min(h * 0.28 * c, stack_h * 0.42)
+
+    avatar = Rect(avatar_x, h * 0.167, avatar_w, avatar_h)
+    globe_y = content_top + stack_h * 0.12
+    telemetry_globe = Rect(globe_x, globe_y, globe_w, globe_h)
+    return avatar, telemetry_globe
+
+
+def build_layout(
+    width: float = DESIGN_W,
+    height: float = DESIGN_H,
+    compression: float = 1.0,
+) -> LayoutSpec:
+    """
+    Build a 16:9 layout with bottom-anchored command deck and flex center row.
+
+    ``compression`` (0.55–1.0) tightens margins and panel sizes for smaller viewports.
     """
     w, h = width, height
-    mx = w * 0.021
-    side_w = w * 0.188
-    gap_x = w * 0.021
-    gap_y = h * 0.008
-    bottom_pad = h * 0.012
+    c = max(COMPRESSION_FLOOR, min(1.0, compression))
 
-    footer_h = h * 0.046
-    radar_h = h * 0.118
-    radar_w = w * 0.156
-    cmd2_h = h * 0.051
-    cmd1_h = h * 0.056
-    btn1_w = w * 0.146
-    btn2_w = w * 0.135
+    mx = max(EDGE_MARGIN_PX, w * LEFT_COL_X_FRAC)
+    side_w = min(w * SIDE_COL_W_FRAC, (w - 2 * mx) * 0.42)
+    gap_x = w * 0.021 * c
+    gap_y = h * 0.008 * c
+    bottom_pad = h * 0.012 * c
 
-    footer = Rect(0, 0, w * 0.312, footer_h).centered_x(w).anchored_bottom(h, bottom_pad)
+    footer_h = h * 0.046 * c
+    radar_h = h * 0.118 * c
+    radar_w = w * 0.156 * c
+    cmd2_h = h * 0.051 * c
+    cmd1_h = h * 0.056 * c
+    btn1_w = w * 0.146 * c
+    btn2_w = w * 0.135 * c
+
+    footer = Rect(0, 0, w * 0.312 * c, footer_h).centered_x(w).anchored_bottom(h, bottom_pad)
     radar = Rect(0, 0, radar_w, radar_h).centered_x(w).anchored_bottom(
         h, bottom_pad + footer_h + gap_y
     )
@@ -146,33 +219,28 @@ def build_layout(width: float = DESIGN_W, height: float = DESIGN_H) -> LayoutSpe
     content_top = h * 0.139
     content_bottom = cmd1_y - gap_y
 
-    header = Rect(0, h * 0.018, w * 0.312, h * 0.102).centered_x(w)
+    header = Rect(0, h * 0.018, w * 0.312 * c, h * 0.102 * c).centered_x(w)
 
     stack_h = content_bottom - content_top
     chat_h = stack_h * 0.62
     stream_h = stack_h - chat_h - gap_y
     chat = Rect(mx, content_top, side_w, chat_h)
-    data_stream = Rect(mx, chat.bottom + gap_y, side_w, max(stream_h, h * 0.12))
+    data_stream = Rect(mx, chat.bottom + gap_y, side_w, max(stream_h, h * 0.12 * c))
 
-    avatar_h = content_bottom - h * 0.167
-    avatar = Rect(0, h * 0.167, w * 0.312, avatar_h).centered_x(w)
+    avatar, telemetry_globe = _resolve_center_row(
+        w, h, mx, side_w, gap_x, content_top, content_bottom, c
+    )
 
     right_x = w - mx - side_w
-    globe_w = min(w * 0.20, max(right_x - avatar.right - gap_x * 2, w * 0.12))
-    globe_h = min(h * 0.28, stack_h * 0.42)
-    globe_x = avatar.right + gap_x
-    globe_y = content_top + stack_h * 0.12
-    telemetry_globe = Rect(globe_x, globe_y, globe_w, globe_h)
-
     sys_h = stack_h * 0.28
     net_h = stack_h * 0.25
     diag_h = stack_h - sys_h - net_h - 2 * gap_y
 
     system_status = Rect(right_x, content_top, side_w, sys_h)
     network = Rect(right_x, system_status.bottom + gap_y, side_w, net_h)
-    diagnostics = Rect(right_x, network.bottom + gap_y, side_w, max(diag_h, h * 0.18))
+    diagnostics = Rect(right_x, network.bottom + gap_y, side_w, max(diag_h, h * 0.18 * c))
 
-    deck_pad = w * 0.006
+    deck_pad = w * 0.006 * c
     deck_x = min(r.x for r in command_row1) - deck_pad
     deck_y = cmd1_y - deck_pad
     deck_w = max(r.right for r in command_row1) - deck_x + deck_pad
@@ -193,6 +261,7 @@ def build_layout(width: float = DESIGN_W, height: float = DESIGN_H) -> LayoutSpe
         command_row2=command_row2,
         radar=radar,
         footer=footer,
+        compression=c,
     )
     return _clamp_spec(spec, w, h)
 
@@ -218,6 +287,35 @@ def layout_fits_canvas(spec: LayoutSpec, width: float = DESIGN_W, height: float 
         if r.x < 0 or r.y < 0 or r.right > width or r.bottom > height:
             return False
     return True
+
+
+def validate_layout(spec: LayoutSpec, width: float = DESIGN_W, height: float = DESIGN_H) -> list[str]:
+    """Return human-readable violations for bounds and horizontal overlap."""
+    issues: list[str] = []
+    if not layout_fits_canvas(spec, width, height):
+        issues.append("one or more rects exceed canvas bounds")
+
+    gap = min(width, height) * 0.002
+    pairs = (
+        ("chat", spec.chat, "avatar", spec.avatar),
+        ("chat", spec.chat, "telemetry_globe", spec.telemetry_globe),
+        ("avatar", spec.avatar, "telemetry_globe", spec.telemetry_globe),
+        ("telemetry_globe", spec.telemetry_globe, "system_status", spec.system_status),
+        ("avatar", spec.avatar, "system_status", spec.system_status),
+    )
+    for name_a, rect_a, name_b, rect_b in pairs:
+        if rects_overlap(rect_a, rect_b, gap=gap):
+            issues.append(f"{name_a} overlaps {name_b}")
+
+    if spec.avatar.right + gap > spec.telemetry_globe.x:
+        pass  # covered by overlap check
+    elif spec.telemetry_globe.right + gap > spec.system_status.x:
+        issues.append("telemetry_globe extends into right stack column")
+
+    if spec.chat.right + gap > spec.avatar.x:
+        issues.append("chat column overlaps avatar")
+
+    return issues
 
 
 def iter_layout_regions(spec: LayoutSpec) -> tuple[tuple[str, Rect], ...]:

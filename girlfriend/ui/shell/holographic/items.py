@@ -96,6 +96,12 @@ class RadarHudItem(QGraphicsObject):
     def boundingRect(self) -> QRectF:
         return QRectF(0, 0, self._width, self._height)
 
+    def resize_item(self, width: float, height: float) -> None:
+        self.prepareGeometryChange()
+        self._width = max(1.0, width)
+        self._height = max(1.0, height)
+        self.update()
+
     def paint(self, painter: QPainter, option, widget=None) -> None:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 

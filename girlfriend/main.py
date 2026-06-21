@@ -84,10 +84,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     logger.info("Startup theme applied: %s", theme)
 
     window = create_main_window(config=config)
+    window.show()
     force_ui_refresh(window)
     QTimer.singleShot(0, lambda: force_ui_refresh(window))
     QTimer.singleShot(150, lambda: force_ui_refresh(window))
-    window.show()
     logger.info("Window shown: %s", type(window).__name__)
     return int(app.exec())
 
