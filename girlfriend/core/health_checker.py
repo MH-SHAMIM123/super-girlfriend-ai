@@ -31,7 +31,12 @@ class HealthChecker:
         try:
             import speech_recognition as sr  # type: ignore import-not-found
 
-            microphone = sr.Microphone()
+            try:
+                microphone = sr.Microphone()
+            except (OSError, AttributeError):
+                from girlfriend.core.sounddevice_microphone import SoundDeviceMicrophone
+                microphone = SoundDeviceMicrophone()
+
             with microphone:
                 recognizer = sr.Recognizer()
                 recognizer.adjust_for_ambient_noise(microphone, duration=0.2)

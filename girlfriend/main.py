@@ -37,7 +37,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "--no-voice",
         action="store_true",
-        help="Disable microphone wake listening on startup.",
+        help="Deprecated: voice is always enabled by default.",
     )
     parser.add_argument(
         "--wake",
@@ -59,12 +59,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     setup_logging(level=logging.DEBUG if args.verbose else logging.INFO)
 
     app = QApplication(sys.argv)
-    app.setApplicationName("Super Girlfriend")
+    app.setApplicationName("Central Intelligence Dashboard")
     app.setOrganizationName("Code Synapse Technology LTD")
 
+    from PyQt6.QtGui import QFont
+
+    app.setFont(QFont("Segoe UI", 10))
+
     config = ConfigManager()
-    if args.no_voice:
-        config.set("voice_enabled", False)
+    config.set("voice_enabled", True)
     if args.no_wake:
         config.set("require_wake_word", False)
     elif args.wake:

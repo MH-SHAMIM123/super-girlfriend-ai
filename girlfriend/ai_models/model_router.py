@@ -96,9 +96,21 @@ class ModelRouter:
     gemini: GeminiBridge = field(default_factory=GeminiBridge)
     openai: OpenAIBridge = field(default_factory=OpenAIBridge)
     claude: ClaudeBridge = field(default_factory=ClaudeBridge)
+    _provider_gate: Optional[Callable[[str], bool]] = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         _load_dotenv()
+
+    def set_provider_gate(self, gate: Optional[Callable[[str], bool]]) -> None:
+        """Optional callback: return False to skip a provider (control surface gates)."""
+        self._provider_gate = gate
+
+    @staticmethod
+    def _provider_key(label: str) -> str:
+        base = label.split("_", 1)[0]
+        if base == "ollama":
+            return "ollama"
+        return base
 
     def probe_providers(self) -> dict[str, Any]:
         return {
@@ -142,6 +154,10 @@ class ModelRouter:
         deduped: list[tuple[str, Callable[..., str]]] = []
         seen: set[int] = set()
         for label, fn in chain:
+            if self._provider_gate is not None:
+                key = self._provider_key(label)
+                if not self._provider_gate(key):
+                    continue
             fid = id(fn)
             if fid in seen:
                 continue

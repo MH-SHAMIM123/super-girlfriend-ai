@@ -18,7 +18,7 @@ class ConfigManager:
         self._data: dict[str, Any] = read_json_file(
             self.path,
             {
-                "theme": "dark",
+                "theme": "cyberpunk_glass",
                 "primary_model": "auto",
                 "require_wake_word": True,
                 "voice_enabled": True,

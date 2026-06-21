@@ -6,7 +6,7 @@ PyQt6>=6.6.0,<7.0.0
 
 # Voice & input
 SpeechRecognition>=3.10.0,<4.0.0
-# pyaudio>=0.2.14  # Requires MSVC Build Tools on Windows; optional when using --no-voice
+sounddevice>=0.5.0,<1.0.0  # Cross-platform PortAudio via prebuilt wheels; no C++ tools needed
 pyttsx3>=2.90,<3.0.0
 
 # System / automation

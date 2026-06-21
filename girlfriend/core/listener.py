@@ -62,11 +62,15 @@ class VoiceListener:
 
         try:
             self._microphone = sr.Microphone()
-        except (OSError, AttributeError) as exc:
-            raise RuntimeError(
-                "Microphone unavailable. Install PyAudio (requires MSVC Build Tools on "
-                "Windows) or launch with --no-voice."
-            ) from exc
+        except (OSError, AttributeError):
+            try:
+                from girlfriend.core.sounddevice_microphone import SoundDeviceMicrophone
+                self._microphone = SoundDeviceMicrophone()
+            except Exception as sd_exc:
+                raise RuntimeError(
+                    "Microphone unavailable. Install PyAudio (requires MSVC Build "
+                    "Tools on Windows) or install sounddevice."
+                ) from sd_exc
 
         with self._microphone as source:
             self._recognizer.adjust_for_ambient_noise(source, duration=0.6)

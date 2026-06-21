@@ -19,17 +19,22 @@ from girlfriend.core.command_center import CommandCenter, CommandResult
 from girlfriend.core.memory_system import MemorySystem
 from girlfriend.core.security import ProcessRateLimiter
 from girlfriend.core.self_learner import SelfLearner
+from girlfriend.domain.pipeline import PipelineStage
 from girlfriend.plugins.plugin_manager import PluginContext, PluginManager
 
 if TYPE_CHECKING:
+    from girlfriend.services.control_registry import ControlRegistry
     from girlfriend.services.event_bus import EventBus
+    from girlfriend.services.module_registry import ModuleRegistry
 
 from girlfriend.services.events import (
     AssistantResponseGenerated,
     CommandExecuted,
     EmotionChanged,
     MessageReceived,
+    PipelineTraceRecorded,
 )
+from girlfriend.services.telemetry_store import TelemetryStore
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +89,14 @@ class OrchestrationService:
         self._event_bus = event_bus
         self._rate_limiter = rate_limiter if rate_limiter is not None else ProcessRateLimiter.from_env()
         self._lock = threading.RLock()
+        self._control: Optional["ControlRegistry"] = None
+        self._module_registry: Optional["ModuleRegistry"] = None
+
+    def attach_control_registry(self, control: "ControlRegistry") -> None:
+        self._control = control
+
+    def attach_module_registry(self, registry: "ModuleRegistry") -> None:
+        self._module_registry = registry
 
     @property
     def memory(self) -> MemorySystem:
@@ -172,15 +185,29 @@ class OrchestrationService:
                 return resp
             return self._process_core(stripped)
 
+    def _set_stage(self, stage: str) -> None:
+        if self._control is not None:
+            self._control.set_pipeline_stage(stage)
+
+    def _publish_trace(self, stages: tuple[PipelineStage, ...], turn_id: str) -> None:
+        if self._event_bus:
+            self._event_bus.publish(PipelineTraceRecorded(stages=stages, turn_id=turn_id))
+
     def _process_core(self, stripped: str) -> OrchestrationResponse:
+        turn_id = TelemetryStore.new_turn_id()
+        stages: list[PipelineStage] = []
+        self._set_stage("message_received")
+
         if self._event_bus:
             self._event_bus.publish(MessageReceived(sender="user", content=stripped))
 
+        self._set_stage("self_learner")
         feedback_reply = self._learner.maybe_handle_feedback_utterance(stripped)
         if feedback_reply is not None:
             emotion = girlfriend_emotions.EMOTION_HAPPY
             if "sorry" in feedback_reply.lower():
                 emotion = girlfriend_emotions.EMOTION_LISTENING
+            stages.append(PipelineStage("self_learner", "success", "feedback"))
             self._notify_emotion(emotion)
             self._memory.add_conversation(stripped, feedback_reply, emotion)
             self._learner.record_exchange(stripped, feedback_reply)
@@ -192,13 +219,18 @@ class OrchestrationService:
                 handled_by_command=True,
             )
             self._publish_outcome(resp)
+            self._set_stage("idle")
+            self._publish_trace(tuple(stages), turn_id)
             return resp
+        stages.append(PipelineStage("self_learner", "skip", ""))
 
         if self._plugins is not None:
+            self._set_stage("plugins")
             ctx = PluginContext(self._memory, self._speak_channel())
             plugin_hit = self._plugins.process_message(ctx, stripped)
             if plugin_hit is not None:
                 reply, emotion, module = plugin_hit
+                stages.append(PipelineStage("plugin", "success", module))
                 self._notify_emotion(emotion)
                 self._memory.add_conversation(stripped, reply, emotion)
                 self._learner.record_exchange(stripped, reply)
@@ -210,11 +242,16 @@ class OrchestrationService:
                     handled_by_command=True,
                 )
                 self._publish_outcome(resp)
+                self._set_stage("idle")
+                self._publish_trace(tuple(stages), turn_id)
                 return resp
+        stages.append(PipelineStage("plugins", "skip", ""))
 
         speak_fn = self._speak_channel()
+        self._set_stage("commands")
         cmd: CommandResult = self._commands.dispatch(stripped, speak_fn)
         if cmd.handled:
+            stages.append(PipelineStage("command", "success", cmd.source))
             self._notify_emotion(cmd.emotion)
             reply_text = cmd.reply.strip() or "Done."
             self._memory.add_conversation(stripped, reply_text, cmd.emotion)
@@ -227,6 +264,24 @@ class OrchestrationService:
                 handled_by_command=True,
             )
             self._publish_outcome(resp)
+            self._set_stage("idle")
+            self._publish_trace(tuple(stages), turn_id)
+            return resp
+        stages.append(PipelineStage("commands", "skip", ""))
+
+        if self._control is not None and not self._control.llm_allowed():
+            stages.append(PipelineStage("llm", "blocked", "manual_mode"))
+            reply = "Manual mode is active. LLM autopilot is disabled."
+            self._notify_emotion(girlfriend_emotions.EMOTION_LISTENING)
+            resp = OrchestrationResponse(
+                reply=reply,
+                emotion=girlfriend_emotions.EMOTION_LISTENING,
+                source="manual_mode",
+                handled_by_command=False,
+            )
+            self._publish_outcome(resp)
+            self._set_stage("idle")
+            self._publish_trace(tuple(stages), turn_id)
             return resp
 
         tone_hint = self._learner.tone_hint_for_prompt()
@@ -249,6 +304,10 @@ class OrchestrationService:
         emotion = girlfriend_emotions.classify_user_message(stripped)
         self._notify_emotion(emotion)
 
+        self._set_stage("llm")
+        import time as _time
+
+        t0 = _time.perf_counter()
         try:
             routed: RouterResult = self._router.generate(
                 enriched_prompt,
@@ -258,6 +317,7 @@ class OrchestrationService:
             )
         except Exception as exc:  # noqa: BLE001
             logger.exception("Model routing failed: %s", exc)
+            stages.append(PipelineStage("llm", "failure", str(exc)))
             fallback = (
                 "I hit a snag talking to the cloud models. "
                 "Double-check your API keys or start Ollama, then try again."
@@ -272,17 +332,27 @@ class OrchestrationService:
                 handled_by_command=False,
             )
             self._publish_outcome(resp)
+            self._set_stage("idle")
+            self._publish_trace(tuple(stages), turn_id)
             return resp
+
+        latency_ms = (_time.perf_counter() - t0) * 1000.0
+        if self._control is not None:
+            self._control.set_last_provider(routed.provider)
 
         reply = (routed.text or "").strip()
         if not reply:
             reply = "I did not get any text back from the model. Try again or check your API keys."
+        stages.append(PipelineStage("llm", "success", routed.provider))
         logger.info(
-            "LLM response via provider=%s emotion=%s chars=%d",
+            "LLM response via provider=%s emotion=%s chars=%d latency_ms=%.1f",
             routed.provider,
             emotion,
             len(reply),
+            latency_ms,
         )
+        meta = dict(routed.metadata or {})
+        meta["latency_ms"] = round(latency_ms, 2)
         self._memory.add_conversation(stripped, reply, emotion)
         self._learner.record_exchange(stripped, reply)
         self._speak_safe(reply)
@@ -292,7 +362,9 @@ class OrchestrationService:
             source="llm",
             handled_by_command=False,
             router_provider=routed.provider,
-            router_metadata=routed.metadata,
+            router_metadata=meta,
         )
         self._publish_outcome(resp)
+        self._set_stage("idle")
+        self._publish_trace(tuple(stages), turn_id)
         return resp

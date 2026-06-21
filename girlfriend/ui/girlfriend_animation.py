@@ -14,7 +14,7 @@ from PyQt6.QtCore import Qt, QSize
 from PyQt6.QtGui import QColor, QLinearGradient, QMovie, QPainter, QPixmap
 from PyQt6.QtWidgets import QSizePolicy, QWidget
 
-from girlfriend.commands import girlfriend_emotions as ge
+from girlfriend.domain import emotions as ge
 
 logger = logging.getLogger(__name__)
 
@@ -109,17 +109,16 @@ class GirlfriendAnimationWidget(QWidget):
 
     def _source_pixmap(self) -> QPixmap:
         st = self._sprite_state()
-        if st == "talk":
-            mv = self._movie_talking
-            if mv.isValid() and not mv.currentPixmap().isNull():
-                return mv.currentPixmap()
-            return self._talking_png
-        if st == "happy":
-            return self._happy_png
-        mv = self._movie_idle
-        if mv.isValid() and not mv.currentPixmap().isNull():
-            return mv.currentPixmap()
-        return self._idle_png
+        png_map = {"talk": self._talking_png, "happy": self._happy_png, "idle": self._idle_png}
+        movie_map = {"talk": self._movie_talking, "idle": self._movie_idle}
+
+        if st in movie_map:
+            mv = movie_map[st]
+            if mv.isValid():
+                pm = mv.currentPixmap()
+                if not pm.isNull() and pm.width() > 4 and pm.height() > 4:
+                    return pm
+        return png_map.get(st, self._idle_png)
 
     def _sync_movie_playback(self) -> None:
         if self._movie_idle.isValid():
@@ -162,8 +161,9 @@ class GirlfriendAnimationWidget(QWidget):
 
         w, h = self.width(), self.height()
         grad = QLinearGradient(0.0, 0.0, 0.0, float(h))
-        grad.setColorAt(0.0, QColor(255, 228, 236))
-        grad.setColorAt(1.0, QColor(248, 210, 228))
+        grad.setColorAt(0.0, QColor(13, 13, 26))
+        grad.setColorAt(0.5, QColor(18, 18, 42))
+        grad.setColorAt(1.0, QColor(10, 10, 24))
         painter.fillRect(self.rect(), grad)
 
         self._sync_movie_playback()

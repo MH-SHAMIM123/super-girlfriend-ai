@@ -148,17 +148,6 @@ def try_handle(ctx: "CommandContext", text: str) -> Optional["CommandResult"]:
         summary = _news_headlines()
         return CommandResult(True, summary, girlfriend_emotions.EMOTION_LISTENING, "web_automation")
 
-    m_weather = re.match(r"^weather in\s+(.+)$", raw, flags=re.IGNORECASE)
-    if m_weather:
-        city = m_weather.group(1).strip().rstrip(".")
-        summary = _weather_summary(city)
-        return CommandResult(
-            True,
-            summary,
-            girlfriend_emotions.EMOTION_NEUTRAL,
-            "web_automation",
-        )
-
     m_what = re.match(r"^what is\s+(.+)\??$", raw, flags=re.IGNORECASE)
     if m_what:
         topic = m_what.group(1).strip()

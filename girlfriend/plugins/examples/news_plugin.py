@@ -10,7 +10,8 @@ from typing import Optional, Tuple
 
 import requests
 
-from girlfriend.plugins.plugin_manager import PluginContext, PluginManager
+from girlfriend.plugins.plugin_manager import PluginContext
+from girlfriend.services.module_registry import ModuleRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -46,5 +47,5 @@ def handle_news(_ctx: PluginContext, text: str) -> Optional[Tuple[str, str]]:
     return f"Latest headlines:\n{body}", "listening"
 
 
-def register(manager: PluginManager) -> None:
-    manager.register_message_handler(PRIORITY, handle_news)
+def register(registry: ModuleRegistry) -> None:
+    registry.register_message_handler("news", PRIORITY, handle_news)

@@ -44,16 +44,15 @@ class ChatBubbleWidget(QWidget):
     def _apply_palette(self) -> None:
         if self._role == "user":
             self._label.setStyleSheet(
-                "color: #f3e8ff; background: qlineargradient(x1:0 y1:0, x2:1 y2:1, "
-                "stop:0 #7c3aed, stop:1 #a855f7); "
-                "border-radius: 18px; border: 1px solid rgba(255,255,255,0.18); "
+                "color: #e8eaef; background: qlineargradient(x1:0 y1:0, x2:1 y2:1, "
+                "stop:0 #006680, stop:1 #00e5ff); "
+                "border-radius: 18px; border: 1px solid rgba(0, 229, 255, 0.35); "
                 "padding: 10px 14px;"
             )
         else:
             self._label.setStyleSheet(
-                "color: #1a0a1e; background: qlineargradient(x1:0 y1:0, x2:1 y2:1, "
-                "stop:0 rgba(255, 200, 230, 0.95), stop:1 rgba(230, 180, 250, 0.85)); "
-                "border-radius: 18px; border: 1px solid rgba(255,255,255,0.40); "
+                "color: #e8eaef; background: rgba(18, 22, 32, 0.85); "
+                "border-radius: 18px; border: 1px solid rgba(255, 45, 149, 0.35); "
                 "padding: 10px 14px;"
             )
 
@@ -96,9 +95,10 @@ class WaveformWidget(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         grad = QLinearGradient(0, 0, self.width(), 0)
-        grad.setColorAt(0.0, QColor(80, 20, 120, 90))
-        grad.setColorAt(0.5, QColor(200, 60, 140, 120))
-        grad.setColorAt(1.0, QColor(120, 40, 160, 90))
+        grad.setColorAt(0.0, QColor(0, 150, 200, 50))
+        grad.setColorAt(0.3, QColor(0, 229, 255, 80))
+        grad.setColorAt(0.6, QColor(255, 45, 149, 70))
+        grad.setColorAt(1.0, QColor(0, 150, 200, 50))
         painter.fillRect(self.rect(), grad)
 
         width = self.width()
@@ -111,5 +111,5 @@ class WaveformWidget(QWidget):
         for i, amp in enumerate(self._bars):
             h = int(height * amp)
             x = x0 + i * (bar_w + gap)
-            color = QColor(255, 240, 255, 220 if self._active else 140)
+            color = QColor(0, 229, 255, 230 if self._active else 130)
             painter.fillRect(QRect(x, base_y - h, bar_w, h), color)

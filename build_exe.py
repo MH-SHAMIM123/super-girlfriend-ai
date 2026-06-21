@@ -47,6 +47,7 @@ def main() -> int:
     data_args: list[str] = []
     for rel, dest in (
         ("girlfriend/ui/styles.qss", "girlfriend/ui"),
+        ("girlfriend/ui/themes/cyberpunk_glass", "girlfriend/ui/themes/cyberpunk_glass"),
         ("girlfriend/ui/assets/girl_sprites", "girlfriend/ui/assets/girl_sprites"),
         ("girlfriend/data", "girlfriend/data"),
     ):
