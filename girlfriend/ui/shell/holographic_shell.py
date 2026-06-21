@@ -365,9 +365,12 @@ class HolographicShell(FramelessMainWindow):
         self.view.repaint()
 
     def _apply_edge_to_edge_chrome(self) -> None:
-        self._title_bar.hide()
-        self._content_layout.setContentsMargins(0, 0, 0, 0)
+        self.set_title_bar_visible(True)
+        self.set_content_margins(0, 0, 0, 0)
         self.menuBar().hide()
+        self._title_label.setStyleSheet(
+            "color: #00F3FF; letter-spacing: 2px; font-weight: bold; background: transparent;"
+        )
 
     def _fit_scene_to_view(self) -> None:
         scene_rect = _DESIGN_RECT

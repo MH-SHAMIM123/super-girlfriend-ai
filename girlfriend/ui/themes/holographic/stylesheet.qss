@@ -55,3 +55,31 @@ QLineEdit, QTextEdit, QPlainTextEdit {
   padding: 6px;
   selection-background-color: rgba(255, 0, 255, 0.35);
 }
+
+QWidget#TitleBar {
+  background: qlineargradient(
+    x1:0 y1:0, x2:1 y2:0,
+    stop:0 rgba(4, 6, 14, 0.98),
+    stop:1 rgba(10, 8, 22, 0.98)
+  );
+  border-bottom: 1px solid rgba(0, 243, 255, 0.35);
+}
+
+QPushButton#TitleButton {
+  background: transparent;
+  color: #7a8499;
+  border: 1px solid rgba(0, 243, 255, 0.15);
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+QPushButton#TitleButton:hover {
+  color: #00F3FF;
+  background: rgba(0, 243, 255, 0.12);
+  border: 1px solid rgba(0, 243, 255, 0.45);
+}
+
+QPushButton#TitleButton:pressed {
+  color: #FF00FF;
+  background: rgba(255, 0, 255, 0.15);
+}
