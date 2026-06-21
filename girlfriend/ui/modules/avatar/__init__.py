@@ -62,6 +62,7 @@ class AvatarModule:
         """Bare center avatar for holographic shell (no panel chrome)."""
         self._avatar = GirlfriendAnimationWidget(parent, transparent_background=proxy_mode)
         self._avatar.setStyleSheet("background: transparent;")
+        self._avatar.setAutoFillBackground(False)
         if not proxy_mode:
             glow = QGraphicsDropShadowEffect(self._avatar)
             glow.setBlurRadius(48)

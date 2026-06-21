@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Optional
 
 from PyQt6.QtCore import Qt, QSize
-from PyQt6.QtGui import QColor, QImage, QLinearGradient, QMovie, QPainter, QPixmap
+from PyQt6.QtGui import QColor, QImage, QLinearGradient, QMovie, QPainter, QPixmap, qAlpha
 from PyQt6.QtWidgets import QSizePolicy, QWidget
 
 from girlfriend.domain import emotions as ge
@@ -47,46 +47,105 @@ def _color_dist(a: QColor, b: QColor) -> float:
     )
 
 
-def _is_backdrop_pixel(c: QColor) -> bool:
-    """Remove flat peach/pink/cream studio backdrops from sprite sheets."""
+def _has_transparent_alpha(img: QImage) -> bool:
+    """True when the asset already carries a meaningful alpha channel."""
+    w, h = img.width(), img.height()
+    if w < 4 or h < 4:
+        return False
+    samples = (
+        (w // 2, h // 2),
+        (w // 3, h // 3),
+        (2 * w // 3, h // 3),
+        (w // 4, h // 2),
+        (3 * w // 4, h // 2),
+    )
+    transparent = 0
+    for x, y in samples:
+        if qAlpha(img.pixel(x, y)) < 240:
+            transparent += 1
+    return transparent >= 2
+
+
+def _sample_backdrop_colors(img: QImage) -> list[QColor]:
+    w, h = img.width(), img.height()
+    points = (
+        (1, 1),
+        (w - 2, 1),
+        (1, h - 2),
+        (w - 2, h - 2),
+        (w // 2, 1),
+        (w // 2, h - 2),
+        (1, h // 2),
+        (w - 2, h // 2),
+    )
+    return [QColor(img.pixel(x, y)) for x, y in points]
+
+
+def _matches_backdrop(c: QColor, refs: list[QColor], tolerance: float) -> bool:
     if c.alpha() < 16:
         return True
-    r, g, b = c.red(), c.green(), c.blue()
-    if r > 195 and g > 165 and b > 145 and r >= g >= b - 25:
-        return True
-    if r > 210 and g > 190 and b > 175 and abs(r - g) < 35 and abs(g - b) < 45:
-        return True
-    if r > 180 and g > 130 and b > 130 and r - g < 70 and g - b < 40:
-        return True
-    return False
+    return min(_color_dist(c, ref) for ref in refs) <= tolerance
 
 
-def _strip_sprite_backdrop(src: QPixmap) -> QPixmap:
+def _clear_pixel(img: QImage, x: int, y: int) -> None:
+    """Write fully transparent pixel (PyQt6 QColor.alpha() ignores ARGB storage)."""
+    rgb = img.pixel(x, y) & 0x00FFFFFF
+    img.setPixel(x, y, rgb)
+
+
+def _strip_sprite_backdrop(src: QPixmap, tolerance: float = 24.0) -> QPixmap:
+    """
+    Remove a flat studio backdrop without touching the character interior.
+
+    Uses edge-connected flood fill from border pixels only — never global color
+    heuristics that would erase skin, yellow shirts, etc.
+    """
     if src.isNull():
         return src
     img = src.toImage().convertToFormat(QImage.Format.Format_ARGB32)
     w, h = img.width(), img.height()
-    if w < 2 or h < 2:
+    if w < 4 or h < 4:
         return src
 
-    corners = (
-        QColor(img.pixel(1, 1)),
-        QColor(img.pixel(w - 2, 1)),
-        QColor(img.pixel(1, h - 2)),
-        QColor(img.pixel(w - 2, h - 2)),
-    )
-    bg = QColor(
-        sum(c.red() for c in corners) // 4,
-        sum(c.green() for c in corners) // 4,
-        sum(c.blue() for c in corners) // 4,
-    )
+    if _has_transparent_alpha(img):
+        return src
 
+    refs = _sample_backdrop_colors(img)
+    from collections import deque
+
+    visited = bytearray(w * h)
+    queue: deque[tuple[int, int]] = deque()
+
+    def _idx(x: int, y: int) -> int:
+        return y * w + x
+
+    def _try_seed(x: int, y: int) -> None:
+        i = _idx(x, y)
+        if visited[i]:
+            return
+        if _matches_backdrop(QColor(img.pixel(x, y)), refs, tolerance):
+            visited[i] = 1
+            queue.append((x, y))
+
+    for x in range(w):
+        _try_seed(x, 0)
+        _try_seed(x, h - 1)
     for y in range(h):
-        for x in range(w):
-            c = QColor(img.pixel(x, y))
-            if _is_backdrop_pixel(c) or _color_dist(c, bg) < 42.0:
-                c.setAlpha(0)
-                img.setPixelColor(x, y, c)
+        _try_seed(0, y)
+        _try_seed(w - 1, y)
+
+    while queue:
+        x, y = queue.popleft()
+        _clear_pixel(img, x, y)
+        for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            if nx < 0 or ny < 0 or nx >= w or ny >= h:
+                continue
+            i = _idx(nx, ny)
+            if visited[i]:
+                continue
+            if _matches_backdrop(QColor(img.pixel(nx, ny)), refs, tolerance):
+                visited[i] = 1
+                queue.append((nx, ny))
 
     return QPixmap.fromImage(img)
 
