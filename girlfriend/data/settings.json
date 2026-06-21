@@ -3,5 +3,5 @@
   "primary_model": "auto",
   "window_width": 1536,
   "window_height": 793,
-  "voice_enabled": false
+  "voice_enabled": true
 }

@@ -55,6 +55,7 @@ class GeminiBridge:
         *,
         system: Optional[str] = None,
         temperature: float = 0.7,
+        top_p: float = 0.9,
         max_tokens: int = 1024,
     ) -> str:
         if not self.is_configured():
@@ -81,6 +82,7 @@ class GeminiBridge:
                 full_prompt,
                 generation_config={
                     "temperature": float(temperature),
+                    "top_p": float(top_p),
                     "max_output_tokens": int(max_tokens),
                 },
             )

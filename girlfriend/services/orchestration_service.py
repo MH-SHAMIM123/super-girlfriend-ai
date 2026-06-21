@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from girlfriend.ai_models.model_router import ModelRouter, RouterResult
+from girlfriend.ai_models.model_router import SUPER_GIRLFRIEND_SYSTEM_PROMPT, ModelRouter, RouterResult
 from girlfriend.commands import girlfriend_emotions
 from girlfriend.core.command_center import CommandCenter, CommandResult
 from girlfriend.core.memory_system import MemorySystem
@@ -230,22 +230,30 @@ class OrchestrationService:
             return resp
 
         tone_hint = self._learner.tone_hint_for_prompt()
-        system_lines = [
-            "You are Super Girlfriend, a warm, witty, PG-13 voice assistant.",
-            f"The user's preferred name is {self._commands.build_context(speak_fn).profile_name}.",
-        ]
+        system_prompt = SUPER_GIRLFRIEND_SYSTEM_PROMPT.strip()
+        user_name = self._commands.build_context(speak_fn).profile_name
+        system_prompt += f"\n- The user's preferred name is {user_name}."
         if tone_hint:
-            system_lines.append(tone_hint)
-        system_prompt = "\n".join(system_lines)
+            system_prompt += f"\n- Tone hint: {tone_hint}"
+
+        recent = self._memory.recent_conversations(limit=10)
+        context_lines = []
+        for turn in recent:
+            context_lines.append(f"User: {turn['user_message']}")
+            context_lines.append(f"You: {turn['ai_response']}")
+        context_block = "\n".join(context_lines)
+        enriched_prompt = stripped
+        if context_block:
+            enriched_prompt = f"Recent conversation:\n{context_block}\n\nUser: {stripped}"
 
         emotion = girlfriend_emotions.classify_user_message(stripped)
         self._notify_emotion(emotion)
 
         try:
             routed: RouterResult = self._router.generate(
-                stripped,
+                enriched_prompt,
                 system=system_prompt,
-                temperature=0.72 if emotion == girlfriend_emotions.EMOTION_LOVING else 0.65,
+                temperature=0.72 if emotion == girlfriend_emotions.EMOTION_LOVING else 0.7,
                 max_tokens=900,
             )
         except Exception as exc:  # noqa: BLE001
