@@ -9,6 +9,8 @@ import threading
 import time
 from typing import Callable, Optional
 
+from girlfriend.core.stt_engine import STTTranscriber
+
 logger = logging.getLogger(__name__)
 
 
@@ -28,6 +30,8 @@ class VoiceListener:
         non_speaking_duration: float = 0.6,
         should_duck: Optional[Callable[[], bool]] = None,
         language: str = "en-US",
+        stt_engine: str = "auto",
+        vosk_model_path: Optional[str] = None,
     ) -> None:
         self._energy_threshold = int(energy_threshold)
         self._dynamic_energy_threshold = bool(dynamic_energy_threshold)
@@ -36,6 +40,11 @@ class VoiceListener:
         self._non_speaking_duration = float(non_speaking_duration)
         self._should_duck = should_duck
         self._language = language
+        self._transcriber = STTTranscriber(
+            language=language,
+            engine_preference=stt_engine,
+            vosk_model_path=vosk_model_path,
+        )
 
         self._recognizer = None
         self._microphone = None
@@ -134,10 +143,9 @@ class VoiceListener:
                     if text:
                         on_phrase(text)
                 except Exception as exc:  # noqa: BLE001
+                    logger.debug("Background listen error: %s", exc)
                     if on_error:
                         on_error(exc)
-                    else:
-                        logger.debug("Background listen error: %s", exc)
 
             self._bg_stopper = self._recognizer.listen_in_background(
                 self._microphone,
@@ -159,49 +167,9 @@ class VoiceListener:
     def is_background_running(self) -> bool:
         return self._running.is_set()
 
+    def stt_status(self) -> dict:
+        return self._transcriber.status()
+
     def _transcribe(self, audio) -> str:
-        import speech_recognition as sr  # type: ignore import-not-found
-
         assert self._recognizer is not None
-
-        try:
-            return self._recognizer.recognize_google(audio, language=self._language)
-        except sr.UnknownValueError:
-            return ""
-        except sr.RequestError as exc:
-            logger.warning("Google STT unavailable (%s); trying offline engines.", exc)
-            try:
-                return self._transcribe_offline(audio)
-            except RuntimeError as offline_exc:
-                raise RuntimeError(
-                    "Speech recognition failed: Google STT unavailable and "
-                    "no offline engine produced text."
-                ) from offline_exc
-
-    def _transcribe_offline(self, audio) -> str:
-        import speech_recognition as sr  # type: ignore import-not-found
-
-        assert self._recognizer is not None
-        rec = self._recognizer
-
-        whisper_fn = getattr(rec, "recognize_whisper", None)
-        if callable(whisper_fn):
-            try:
-                lang = self._language[:2] if len(self._language) >= 2 else "en"
-                return whisper_fn(audio, language=lang)
-            except sr.RequestError:
-                logger.info("Whisper backend rejected the audio chunk.")
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("Whisper failed: %s", exc)
-
-        try:
-            return rec.recognize_sphinx(audio)
-        except sr.RequestError:
-            logger.info("CMU Sphinx unavailable.")
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("Sphinx failed: %s", exc)
-
-        raise RuntimeError(
-            "Offline speech recognition failed: install PocketSphinx or "
-            "configure a working Google STT environment."
-        )
+        return self._transcriber.transcribe(self._recognizer, audio)

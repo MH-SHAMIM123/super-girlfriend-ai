@@ -70,6 +70,9 @@ class AIOrchestrator:
         event_bus: Optional[EventBus] = None,
         require_wake_word: bool = True,
         voice_enabled: bool = True,
+        stt_engine: str = "auto",
+        stt_language: str = "en-US",
+        vosk_model_path: Optional[str] = None,
         on_emotion: Optional[Callable[[str], None]] = None,
         on_tts_start: Optional[Callable[[str], None]] = None,
         on_tts_done: Optional[Callable[[str], None]] = None,
@@ -80,6 +83,9 @@ class AIOrchestrator:
         self.voice = voice or VoiceEngine(
             require_wake_word=require_wake_word,
             enable_microphone=voice_enabled,
+            language=stt_language,
+            stt_engine=stt_engine,
+            vosk_model_path=vosk_model_path,
             on_tts_start=on_tts_start,
             on_tts_done=on_tts_done,
         )
@@ -126,7 +132,7 @@ class AIOrchestrator:
         )
         self.voice.start_background_listening(
             self._voice_dispatch,
-            on_listener_error=lambda exc: logger.error("Listener error: %s", exc),
+            on_listener_error=lambda exc: logger.warning("Listener error: %s", exc),
         )
 
     def _voice_dispatch(self, text: str) -> None:

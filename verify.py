@@ -97,6 +97,8 @@ def verify_optional_modules(warnings: list[str]) -> None:
     optional = [
         "PyQt6",
         "speech_recognition",
+        "pyqtgraph",
+        "sounddevice",
         "pyttsx3",
         "pyautogui",
         "keyboard",

@@ -9,9 +9,11 @@ import logging
 import sys
 from typing import List, Optional
 
+from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication
 
-from girlfriend.ui.main_window import MainWindow
+from girlfriend.ui.main_window import create_main_window, force_ui_refresh
+from girlfriend.ui.themes.theme_provider import ThemeProvider
 from girlfriend.utils.config_manager import ConfigManager
 from girlfriend.utils.helpers import env_flag, project_root
 from girlfriend.utils.logger import setup_logging
@@ -67,6 +69,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     app.setFont(QFont("Segoe UI", 10))
 
     config = ConfigManager()
+    config.merge_defaults({"theme": "holographic"})
+    theme = config.ensure_canonical_theme()
     config.set("voice_enabled", True)
     if args.no_wake:
         config.set("require_wake_word", False)
@@ -76,8 +80,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     if env_flag("SGF_DEBUG"):
         logging.getLogger().setLevel(logging.DEBUG)
 
-    window = MainWindow(config=config)
+    ThemeProvider(theme).apply(app)
+    logger.info("Startup theme applied: %s", theme)
+
+    window = create_main_window(config=config)
+    force_ui_refresh(window)
+    QTimer.singleShot(0, lambda: force_ui_refresh(window))
+    QTimer.singleShot(150, lambda: force_ui_refresh(window))
     window.show()
+    logger.info("Window shown: %s", type(window).__name__)
     return int(app.exec())
 
 

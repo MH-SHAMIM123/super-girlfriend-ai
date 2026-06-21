@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
@@ -68,6 +69,7 @@ class ApplicationBootstrap:
         on_tts_done: Optional[Callable[[str], None]] = None,
     ) -> "ApplicationBootstrap":
         cfg = config or ConfigManager()
+        cfg.ensure_canonical_theme()
         bus = EventBus()
         control = ControlRegistry()
         registry = ModuleRegistry()
@@ -84,6 +86,13 @@ class ApplicationBootstrap:
         orchestrator = AIOrchestrator(
             require_wake_word=cfg.get_bool("require_wake_word", True),
             voice_enabled=cfg.get_bool("voice_enabled", True),
+            stt_engine=str(cfg.get("stt_engine", "auto")),
+            stt_language=str(cfg.get("stt_language", "en-US")),
+            vosk_model_path=(
+                os.environ.get("VOSK_MODEL_PATH")
+                or cfg.get("vosk_model_path")
+                or None
+            ),
             plugin_manager=registry.plugin_manager,
             event_bus=bus,
             on_emotion=None,

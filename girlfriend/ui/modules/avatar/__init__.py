@@ -53,6 +53,16 @@ class AvatarModule:
         layout.addWidget(self._wave, 0)
         return self._panel
 
+    def create_hero_widget(self, parent: QWidget | None) -> GirlfriendAnimationWidget:
+        """Bare center avatar for holographic shell (no panel chrome)."""
+        self._avatar = GirlfriendAnimationWidget(parent)
+        glow = QGraphicsDropShadowEffect(self._avatar)
+        glow.setBlurRadius(48)
+        glow.setOffset(0, 8)
+        glow.setColor(QColor(255, 0, 255, 120))
+        self._avatar.setGraphicsEffect(glow)
+        return self._avatar
+
     def subscribe(self, bus: "EventBus", bridge: "EventUiBridge") -> None:
         if self._avatar is None:
             return

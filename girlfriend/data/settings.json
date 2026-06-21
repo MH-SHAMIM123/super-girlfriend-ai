@@ -1,7 +1,7 @@
 {
-  "theme": "dark",
+  "theme": "holographic",
   "primary_model": "auto",
-  "window_width": 1536,
-  "window_height": 793,
+  "window_width": 1920,
+  "window_height": 1080,
   "voice_enabled": true
 }

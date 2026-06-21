@@ -87,6 +87,22 @@ class HealthChecker:
             return {"ok": False, "detail": str(exc)}
         return {"ok": True, "detail": "Temporary directory writable."}
 
+    def check_stt_engines(self) -> dict[str, Any]:
+        from girlfriend.core.stt_engine import probe_engines
+
+        probes = probe_engines()
+        offline_ready = any(
+            p.available for p in probes if p.engine.value in {"vosk", "whisper", "sphinx"}
+        )
+        return {
+            "ok": offline_ready or True,
+            "offline_ready": offline_ready,
+            "engines": [
+                {"engine": p.engine.value, "available": p.available, "detail": p.detail}
+                for p in probes
+            ],
+        }
+
     def check_optional_imports(self) -> dict[str, Any]:
         import importlib
 
@@ -98,6 +114,8 @@ class HealthChecker:
             "chromadb",
             "pyttsx3",
             "pyautogui",
+            "pyqtgraph",
+            "vosk",
         ]
         results: dict[str, bool] = {}
         for name in modules:
@@ -113,6 +131,7 @@ class HealthChecker:
             "platform": sys.platform,
             "python": sys.version.split()[0],
             "microphone": self.check_microphone(),
+            "stt": self.check_stt_engines(),
             "database": self.check_database(),
             "disk": self.check_disk(),
             "process": self.check_process(),

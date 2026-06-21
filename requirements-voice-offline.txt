@@ -1,0 +1,13 @@
+# Optional offline speech-to-text (install when Google STT is unavailable / no network)
+# Usage: pip install -r requirements-voice-offline.txt
+#
+# Vosk (recommended — lightweight, no GPU):
+#   1. pip install vosk
+#   2. Download a model, e.g. https://alphacephei.com/vosk/models
+#   3. Extract to girlfriend/data/vosk-model  OR set VOSK_MODEL_PATH
+#
+# Whisper (higher accuracy, heavier):
+#   pip install openai-whisper
+
+vosk>=0.3.45,<1.0.0
+openai-whisper>=20231117

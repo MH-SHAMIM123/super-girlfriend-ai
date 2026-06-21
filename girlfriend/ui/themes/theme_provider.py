@@ -20,7 +20,31 @@ _BUILTIN_THEMES = {
         accent_cyan="#c050ff",
         accent_magenta="#ff4fa3",
     ),
+    "mission_control": ThemeTokens(
+        theme_id="mission_control",
+        accent_cyan="#00F3FF",
+        accent_magenta="#FF00FF",
+    ),
+    "holographic": ThemeTokens(
+        theme_id="holographic",
+        accent_cyan="#00F3FF",
+        accent_magenta="#FF00FF",
+    ),
 }
+
+_HOLOGRAPHIC_THEME_IDS = frozenset({"holographic", "mission_control"})
+
+
+def normalize_theme(theme_id: str | None) -> str:
+    """Map legacy aliases to the canonical holographic theme id."""
+    tid = str(theme_id or "holographic").strip().lower().replace(" ", "_")
+    if tid in _HOLOGRAPHIC_THEME_IDS:
+        return "holographic"
+    return tid or "holographic"
+
+
+def is_holographic_theme(theme_id: str | None) -> bool:
+    return normalize_theme(theme_id) == "holographic"
 
 
 def _themes_dir() -> Path:
@@ -48,17 +72,24 @@ class ThemeProvider:
         return self._tokens
 
     def load(self, theme_id: Optional[str] = None) -> str:
-        tid = theme_id or self._theme_id
+        tid = normalize_theme(theme_id or self._theme_id)
         self._theme_id = tid
         self._tokens = _BUILTIN_THEMES.get(tid, _BUILTIN_THEMES["cyberpunk_glass"])
         path = _themes_dir() / tid / "stylesheet.qss"
-        if not path.is_file() and tid != "cyberpunk_glass":
-            path = _themes_dir() / "cyberpunk_glass" / "stylesheet.qss"
         legacy = Path(__file__).resolve().parent.parent / "styles.qss"
         if path.is_file():
             self._stylesheet = path.read_text(encoding="utf-8")
         elif legacy.is_file() and tid == "dark":
             self._stylesheet = legacy.read_text(encoding="utf-8")
+        elif is_holographic_theme(tid):
+            self._stylesheet = ""
+        elif tid != "cyberpunk_glass":
+            fallback = _themes_dir() / "cyberpunk_glass" / "stylesheet.qss"
+            if fallback.is_file():
+                self._stylesheet = fallback.read_text(encoding="utf-8")
+            else:
+                logger.error("Theme stylesheet missing: %s", path)
+                self._stylesheet = ""
         else:
             logger.error("Theme stylesheet missing: %s", path)
             self._stylesheet = ""

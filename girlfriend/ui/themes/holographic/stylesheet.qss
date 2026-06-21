@@ -1,0 +1,57 @@
+/* Holographic Mission Control — minimal global chrome.
+   The HUD canvas is painted by HolographicScene; avoid grid/dashboard QSS. */
+
+QMainWindow, QWidget {
+  background-color: #000000;
+  color: #e8eaef;
+  font-family: "Segoe UI", "Inter", sans-serif;
+}
+
+QMenuBar {
+  background-color: #050508;
+  color: #00F3FF;
+  border: none;
+  padding: 2px;
+}
+
+QMenuBar::item:selected {
+  background-color: rgba(0, 243, 255, 0.15);
+}
+
+QMenu {
+  background-color: #0a0a18;
+  color: #e8eaef;
+  border: 1px solid rgba(0, 243, 255, 0.35);
+}
+
+QStatusBar {
+  background-color: #050508;
+  color: #7a8499;
+  border-top: 1px solid rgba(0, 243, 255, 0.2);
+}
+
+QGraphicsView {
+  background: transparent;
+  border: none;
+}
+
+QScrollBar:vertical {
+  background: rgba(10, 14, 24, 0.6);
+  width: 8px;
+  border: none;
+}
+
+QScrollBar::handle:vertical {
+  background: rgba(0, 243, 255, 0.35);
+  border-radius: 4px;
+  min-height: 24px;
+}
+
+QLineEdit, QTextEdit, QPlainTextEdit {
+  background-color: rgba(10, 14, 24, 0.85);
+  color: #e8eaef;
+  border: 1px solid rgba(0, 243, 255, 0.25);
+  border-radius: 6px;
+  padding: 6px;
+  selection-background-color: rgba(255, 0, 255, 0.35);
+}

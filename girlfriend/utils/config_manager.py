@@ -18,15 +18,31 @@ class ConfigManager:
         self._data: dict[str, Any] = read_json_file(
             self.path,
             {
-                "theme": "cyberpunk_glass",
+                "theme": "holographic",
                 "primary_model": "auto",
                 "require_wake_word": True,
                 "voice_enabled": True,
-                "window_width": 1280,
-                "window_height": 800,
+                "stt_engine": "auto",
+                "stt_language": "en-US",
+                "vosk_model_path": "",
+                "window_width": 1920,
+                "window_height": 1080,
                 "smart_home_webhook_url": "",
             },
         )
+        self.merge_defaults({})
+        self.ensure_canonical_theme()
+
+    def ensure_canonical_theme(self) -> str:
+        """Normalize legacy theme ids and persist holographic as the default shell."""
+        from girlfriend.ui.themes.theme_provider import normalize_theme
+
+        raw = str(self._data.get("theme", "holographic") or "holographic")
+        canonical = normalize_theme(raw)
+        if raw != canonical:
+            self._data["theme"] = canonical
+            self.save()
+        return canonical
 
     def get(self, key: str, default: Any = None) -> Any:
         return self._data.get(key, default)

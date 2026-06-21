@@ -3,6 +3,7 @@
 
 # UI
 PyQt6>=6.6.0,<7.0.0
+pyqtgraph>=0.13.0,<1.0.0
 
 # Voice & input
 SpeechRecognition>=3.10.0,<4.0.0

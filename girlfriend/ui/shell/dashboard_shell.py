@@ -204,7 +204,7 @@ class DashboardShell(FramelessMainWindow):
         file_menu.addAction(quit_act)
 
         theme_menu = bar.addMenu("Theme")
-        for tid in ("cyberpunk_glass", "dark"):
+        for tid in ("cyberpunk_glass", "dark", "holographic", "mission_control"):
             act = QAction(tid.replace("_", " ").title(), self)
             act.triggered.connect(lambda _checked=False, t=tid: self._swap_theme(t))
             theme_menu.addAction(act)
@@ -222,8 +222,18 @@ class DashboardShell(FramelessMainWindow):
         help_menu.addAction(diag)
 
     def _swap_theme(self, theme_id: str) -> None:
-        self._config.set("theme", theme_id)
-        self._theme.reload(theme_id)
+        from girlfriend.ui.themes.theme_provider import normalize_theme
+
+        canonical = normalize_theme(theme_id)
+        self._config.set("theme", canonical)
+        if canonical == "holographic":
+            QMessageBox.information(
+                self,
+                "Theme Switch",
+                "Theme changed to Holographic. Please restart the application to apply the layout.",
+            )
+        else:
+            self._theme.reload(canonical)
 
     def _on_voice_toggled(self, checked: bool) -> None:
         self._config.set("voice_enabled", checked)

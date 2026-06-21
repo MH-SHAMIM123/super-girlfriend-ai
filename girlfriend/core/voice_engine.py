@@ -34,6 +34,8 @@ class VoiceEngine:
         require_wake_word: bool = True,
         wake_phrases: Optional[Sequence[str]] = None,
         language: str = "en-US",
+        stt_engine: str = "auto",
+        vosk_model_path: Optional[str] = None,
         tts_rate: int = 178,
         tts_volume: float = 0.95,
         enable_microphone: bool = True,
@@ -55,6 +57,8 @@ class VoiceEngine:
             self.listener = VoiceListener(
                 should_duck=self.speaker.is_speaking,
                 language=language,
+                stt_engine=stt_engine,
+                vosk_model_path=vosk_model_path,
             )
 
         self._executor = ThreadPoolExecutor(
