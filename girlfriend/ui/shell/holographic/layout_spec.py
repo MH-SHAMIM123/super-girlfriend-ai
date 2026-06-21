@@ -141,8 +141,8 @@ def _resolve_center_row(
     middle_end = right_x - gap_x
     middle_band = max(1.0, middle_end - middle_start)
 
-    avatar_share = 0.55
-    inner_gap = gap_x
+    avatar_share = 0.58
+    inner_gap = gap_x * 1.2
     usable = max(1.0, middle_band - inner_gap)
     avatar_w = max(80.0 * c, usable * avatar_share)
     globe_w = max(60.0 * c, usable - avatar_w)
@@ -155,19 +155,15 @@ def _resolve_center_row(
     avatar_x = middle_start
     globe_x = avatar_x + avatar_w + inner_gap
     stack_h = content_bottom - content_top
-    avatar_h = max(120.0 * c, content_bottom - h * 0.167 - h * 0.04)
+    status_h = h * 0.036 * c
 
-    globe_y = content_top + stack_h * 0.10
-    globe_col_available = max(1.0, content_bottom - globe_y)
-    radar_h = min(h * 0.115 * c, globe_col_available * 0.34)
-    radar_h = max(h * 0.07 * c, radar_h)
-    globe_h = max(h * 0.14 * c, globe_col_available - radar_h - gap_x)
-    radar_h = max(h * 0.07 * c, globe_col_available - globe_h - gap_x)
+    avatar_body_h = max(120.0 * c, stack_h - status_h - gap_x)
+    avatar = Rect(avatar_x, content_top, avatar_w, avatar_body_h)
+    avatar_status = Rect(avatar_x, avatar.bottom + gap_x * 0.35, avatar_w, status_h)
 
-    status_h = h * 0.038 * c
-    avatar = Rect(avatar_x, h * 0.155, avatar_w, avatar_h - status_h - gap_x)
-    avatar_status = Rect(avatar_x, avatar.bottom + gap_x * 0.5, avatar_w, status_h)
-    telemetry_globe = Rect(globe_x, globe_y, globe_w, globe_h)
+    globe_h = max(h * 0.22 * c, stack_h * 0.56)
+    radar_h = max(h * 0.12 * c, stack_h - globe_h - gap_x)
+    telemetry_globe = Rect(globe_x, content_top, globe_w, globe_h)
     radar = Rect(globe_x, telemetry_globe.bottom + gap_x, globe_w, radar_h)
     return avatar, avatar_status, telemetry_globe, radar
 

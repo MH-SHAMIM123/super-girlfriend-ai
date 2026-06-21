@@ -9,10 +9,10 @@ def test_holo_singleton() -> None:
 
 def test_reference_palette() -> None:
     assert HOLO.bg_deep == "#05070D"
-    assert HOLO.primary == "#00F5FF"
+    assert HOLO.primary == "#00F2FF"
     assert HOLO.secondary == "#B026FF"
     assert HOLO.accent == "#FF4FD8"
-    assert HOLO.glass_border == "rgba(0,245,255,0.2)"
+    assert HOLO.glass_border == "rgba(0,242,255,0.22)"
 
 
 def test_spacing_grid() -> None:

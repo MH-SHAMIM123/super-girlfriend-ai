@@ -154,7 +154,7 @@ class AvatarStatusBar(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._mode = "STANDBY"
+        self._mode = "AI COMPANION"
         self._start = time.monotonic()
         self.setMinimumHeight(32)
 
@@ -178,6 +178,7 @@ class AvatarStatusBar(QWidget):
     def _make_segment(self, label: str, value: str, accent: str) -> QLabel:
         lbl = QLabel(f"{label}: <span style='color:{accent};'>{value}</span>", self)
         lbl.setFont(_heading_font(7))
+        lbl.setTextFormat(Qt.TextFormat.RichText)
         lbl.setStyleSheet(f"color: {HOLO.text_muted}; letter-spacing: 1px;")
         lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         return lbl
@@ -275,11 +276,11 @@ class _PedestalStage(QWidget):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         if self._hero is not None:
-            hero_h = int(self.height() * 0.72)
-            hero_w = int(self.width() * 0.85)
+            hero_h = int(self.height() * 0.68)
+            hero_w = int(self.width() * 0.78)
             self._hero.setGeometry(
                 (self.width() - hero_w) // 2,
-                int(self.height() * 0.06 + self._float_y),
+                int(self.height() * 0.04 + self._float_y),
                 hero_w,
                 hero_h,
             )
@@ -292,15 +293,15 @@ class _PedestalStage(QWidget):
         cx = w / 2.0
         cy = h * 0.42
 
-        halo = QRadialGradient(cx, cy, min(w, h) * 0.45)
-        halo.setColorAt(0.0, _color(HOLO.primary, 55))
-        halo.setColorAt(0.45, _color(HOLO.secondary, 25))
+        halo = QRadialGradient(cx, cy, min(w, h) * 0.48)
+        halo.setColorAt(0.0, _color(HOLO.secondary, 35))
+        halo.setColorAt(0.35, _color(HOLO.primary, 18))
         halo.setColorAt(1.0, _color(HOLO.bg_deep, 0))
         painter.setBrush(QBrush(halo))
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawEllipse(QPointF(cx, cy), min(w, h) * 0.42, min(w, h) * 0.42)
+        painter.drawEllipse(QPointF(cx, cy), min(w, h) * 0.44, min(w, h) * 0.44)
 
-        for px, py, alpha in self._particles:
+        for px, py, alpha in self._particles[:6]:
             x = cx + px * w * 0.35
             y = h * (1.0 - py)
             size = 4.0 + alpha * 4.0
@@ -308,15 +309,20 @@ class _PedestalStage(QWidget):
             painter.setBrush(_color(HOLO.accent, int(alpha * 180)))
             _draw_cyan_heart(painter, x, y, size * 0.6)
 
-        base_y = h * 0.88
-        for idx, rf in enumerate((0.55, 0.72, 0.88)):
+        base_y = h * 0.90
+        for idx, rf in enumerate((0.50, 0.68, 0.86)):
             ring_w = w * rf
-            ring_h = ring_w * 0.12
-            alpha = 120 - idx * 30
-            painter.setPen(QPen(_color(HOLO.primary, alpha), 1.5))
+            ring_h = ring_w * 0.11
+            alpha = 150 - idx * 35
+            color = HOLO.primary if idx % 2 == 0 else HOLO.secondary
+            painter.setPen(QPen(_color(color, alpha), 1.8))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawEllipse(
                 QRectF(cx - ring_w / 2.0, base_y - ring_h / 2.0, ring_w, ring_h)
+            )
+            painter.setPen(QPen(_color(color, alpha // 2), 1.0))
+            painter.drawEllipse(
+                QRectF(cx - ring_w / 2.0 + 2, base_y - ring_h / 2.0 + 1, ring_w - 4, ring_h - 2)
             )
 
 
@@ -349,8 +355,13 @@ class GlobeStatsRow(QWidget):
 
         self._counters = {
             "SATELLITES": _AnimatedCounter(24),
-            "NODES": _AnimatedCounter(128),
-            "LINKS": _AnimatedCounter(512),
+            "NODES": _AnimatedCounter(1048),
+            "LINKS": _AnimatedCounter(8192),
+        }
+        self._suffix = {
+            "SATELLITES": "ACTIVE",
+            "NODES": "ONLINE",
+            "LINKS": "SECURE",
         }
         self._labels: dict[str, QLabel] = {}
 
@@ -373,11 +384,17 @@ class GlobeStatsRow(QWidget):
 
     def _refresh_labels(self) -> None:
         for name, counter in self._counters.items():
+            val = int(counter.display)
+            formatted = f"{val:,}" if val >= 1000 else str(val)
+            suffix = self._suffix.get(name, "")
             self._labels[name].setText(
-                f"{name}<br>"
-                f"<span style='color:{HOLO.primary}; font-size:14px;'>"
-                f"{int(counter.display)}</span>"
+                f"<span style='color:{HOLO.text_muted}; font-size:8px; letter-spacing:1px;'>"
+                f"{name}</span><br>"
+                f"<span style='color:{HOLO.primary}; font-size:13px; font-weight:bold;'>"
+                f"{formatted}</span>"
+                f"<span style='color:{HOLO.text_muted}; font-size:8px;'> {suffix}</span>"
             )
+            self._labels[name].setTextFormat(Qt.TextFormat.RichText)
 
     def _animate(self) -> None:
         changed = any(c.tick() for c in self._counters.values())
@@ -385,9 +402,15 @@ class GlobeStatsRow(QWidget):
             self._refresh_labels()
 
     def _random_drift(self) -> None:
-        for name, counter in self._counters.items():
-            delta = random.randint(-3, 8) if name != "LINKS" else random.randint(-12, 24)
-            counter.set_target(max(0, int(counter.target) + delta))
+        self._counters["SATELLITES"].set_target(
+            max(20, min(28, int(self._counters["SATELLITES"].target) + random.randint(-1, 1)))
+        )
+        self._counters["NODES"].set_target(
+            max(1000, min(1100, int(self._counters["NODES"].target) + random.randint(-8, 12)))
+        )
+        self._counters["LINKS"].set_target(
+            max(8000, min(8400, int(self._counters["LINKS"].target) + random.randint(-40, 60)))
+        )
 
 
 class EnhancedWireframeGlobe(WireframeGlobe):
@@ -530,9 +553,11 @@ class RadarStatsWidget(QWidget):
         self._timer.start(1800)
 
     def _add_stat(self, layout: QVBoxLayout, label: str, value: str) -> QLabel:
-        lbl = QLabel(f"{label}<br><span style='color:{HOLO.primary};'>{value}</span>", self)
+        lbl = QLabel(f"{label}<br><span style='color:{HOLO.primary}; font-size:14px;'>{value}</span>", self)
         lbl.setFont(_heading_font(7))
+        lbl.setTextFormat(Qt.TextFormat.RichText)
         lbl.setStyleSheet(f"color: {HOLO.text_muted}; letter-spacing: 1px;")
+        lbl.setWordWrap(True)
         layout.addWidget(lbl)
         return lbl
 
@@ -540,19 +565,19 @@ class RadarStatsWidget(QWidget):
         self._objects = max(0, int(count))
         self._object_lbl.setText(
             f"OBJECTS DETECTED<br>"
-            f"<span style='color:{HOLO.primary};'>{self._objects}</span>"
+            f"<span style='color:{HOLO.primary}; font-size:14px;'>{self._objects}</span>"
         )
 
     def _jitter(self) -> None:
         self._scan_rate = max(96.0, min(100.0, self._scan_rate + random.uniform(-1.5, 1.5)))
         self._threat_lbl.setText(
-            f"THREATS<br><span style='color:{HOLO.danger};'>{self._threats}</span>"
+            f"THREATS<br><span style='color:{HOLO.danger}; font-size:14px;'>{self._threats}</span>"
         )
         self._systems_lbl.setText(
-            f"SYSTEMS<br><span style='color:{HOLO.success};'>{self._systems}</span>"
+            f"SYSTEMS<br><span style='color:{HOLO.success}; font-size:14px;'>{self._systems}</span>"
         )
         self._scan_lbl.setText(
-            f"SCAN RATE<br><span style='color:{HOLO.primary};'>{self._scan_rate:.0f}%</span>"
+            f"SCAN RATE<br><span style='color:{HOLO.primary}; font-size:14px;'>{self._scan_rate:.0f}%</span>"
         )
 
 
@@ -568,8 +593,8 @@ class RadarPanelWidget(QWidget):
 
         self.radar = RadarScanWidget(self)
         self.stats = RadarStatsWidget(self)
-        layout.addWidget(self.radar, 65)
-        layout.addWidget(self.stats, 35)
+        layout.addWidget(self.radar, 58)
+        layout.addWidget(self.stats, 42)
 
         self._sync = QTimer(self)
         self._sync.timeout.connect(self._sync_stats)

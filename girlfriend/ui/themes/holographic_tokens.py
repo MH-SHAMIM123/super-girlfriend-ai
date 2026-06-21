@@ -9,15 +9,16 @@ from dataclasses import dataclass
 class HolographicTokens:
     bg_deep: str = "#05070D"
     bg_mid: str = "#0A0E18"
-    primary: str = "#00F5FF"
+    primary: str = "#00F2FF"
     secondary: str = "#B026FF"
     accent: str = "#FF4FD8"
     success: str = "#00FF41"
     danger: str = "#FF3366"
     text_primary: str = "#E8EAEF"
-    text_muted: str = "#7A8499"
+    text_muted: str = "#8A94A8"
     glass_fill: str = "rgba(255,255,255,0.04)"
-    glass_border: str = "rgba(0,245,255,0.2)"
+    glass_border: str = "rgba(0,242,255,0.22)"
+    radar_fill: str = "rgba(4,8,18,0.72)"
     radius_md: int = 12
     space_xs: int = 8
     space_sm: int = 16

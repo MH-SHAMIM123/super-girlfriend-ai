@@ -6,12 +6,13 @@ PNGs in ``ui/assets/girl_sprites``. Optional ``happy.png`` for upbeat idle state
 from __future__ import annotations
 
 import logging
+import math
 import sys
 from pathlib import Path
 from typing import Optional
 
 from PyQt6.QtCore import Qt, QSize
-from PyQt6.QtGui import QColor, QLinearGradient, QMovie, QPainter, QPixmap
+from PyQt6.QtGui import QColor, QImage, QLinearGradient, QMovie, QPainter, QPixmap
 from PyQt6.QtWidgets import QSizePolicy, QWidget
 
 from girlfriend.domain import emotions as ge
@@ -38,6 +39,58 @@ def _sprites_dir() -> Path:
     return _SPRITES_DIR
 
 
+def _color_dist(a: QColor, b: QColor) -> float:
+    return math.sqrt(
+        (a.red() - b.red()) ** 2
+        + (a.green() - b.green()) ** 2
+        + (a.blue() - b.blue()) ** 2
+    )
+
+
+def _is_backdrop_pixel(c: QColor) -> bool:
+    """Remove flat peach/pink/cream studio backdrops from sprite sheets."""
+    if c.alpha() < 16:
+        return True
+    r, g, b = c.red(), c.green(), c.blue()
+    if r > 195 and g > 165 and b > 145 and r >= g >= b - 25:
+        return True
+    if r > 210 and g > 190 and b > 175 and abs(r - g) < 35 and abs(g - b) < 45:
+        return True
+    if r > 180 and g > 130 and b > 130 and r - g < 70 and g - b < 40:
+        return True
+    return False
+
+
+def _strip_sprite_backdrop(src: QPixmap) -> QPixmap:
+    if src.isNull():
+        return src
+    img = src.toImage().convertToFormat(QImage.Format.Format_ARGB32)
+    w, h = img.width(), img.height()
+    if w < 2 or h < 2:
+        return src
+
+    corners = (
+        QColor(img.pixel(1, 1)),
+        QColor(img.pixel(w - 2, 1)),
+        QColor(img.pixel(1, h - 2)),
+        QColor(img.pixel(w - 2, h - 2)),
+    )
+    bg = QColor(
+        sum(c.red() for c in corners) // 4,
+        sum(c.green() for c in corners) // 4,
+        sum(c.blue() for c in corners) // 4,
+    )
+
+    for y in range(h):
+        for x in range(w):
+            c = QColor(img.pixel(x, y))
+            if _is_backdrop_pixel(c) or _color_dist(c, bg) < 42.0:
+                c.setAlpha(0)
+                img.setPixelColor(x, y, c)
+
+    return QPixmap.fromImage(img)
+
+
 def _load_png(name: str) -> QPixmap:
     path = _sprites_dir() / f"{name}.png"
     if not path.is_file():
@@ -56,10 +109,17 @@ class GirlfriendAnimationWidget(QWidget):
     When idle, may show ``happy.png`` for upbeat emotions if that file exists.
     """
 
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self,
+        parent: Optional[QWidget] = None,
+        *,
+        transparent_background: bool = False,
+    ) -> None:
         super().__init__(parent)
+        self._transparent_background = bool(transparent_background)
         self.setMinimumSize(280, 420)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, self._transparent_background)
 
         self._emotion = ge.EMOTION_NEUTRAL
         self._speaking = False
@@ -160,11 +220,12 @@ class GirlfriendAnimationWidget(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
         w, h = self.width(), self.height()
-        grad = QLinearGradient(0.0, 0.0, 0.0, float(h))
-        grad.setColorAt(0.0, QColor(13, 13, 26))
-        grad.setColorAt(0.5, QColor(18, 18, 42))
-        grad.setColorAt(1.0, QColor(10, 10, 24))
-        painter.fillRect(self.rect(), grad)
+        if not self._transparent_background:
+            grad = QLinearGradient(0.0, 0.0, 0.0, float(h))
+            grad.setColorAt(0.0, QColor(13, 13, 26))
+            grad.setColorAt(0.5, QColor(18, 18, 42))
+            grad.setColorAt(1.0, QColor(10, 10, 24))
+            painter.fillRect(self.rect(), grad)
 
         self._sync_movie_playback()
         state = self._sprite_state()
@@ -181,11 +242,13 @@ class GirlfriendAnimationWidget(QWidget):
             )
             return
 
-        cache_key = f"{state}:{tick}"
+        cache_key = f"{state}:{tick}:t{int(self._transparent_background)}"
         if self._scaled.isNull() or w != self._cache_w or h != self._cache_h or cache_key != self._cache_key:
-            self._scaled = src.scaled(
+            cleaned = _strip_sprite_backdrop(src) if self._transparent_background else src
+            target_h = int(h * 0.92) if self._transparent_background else h
+            self._scaled = cleaned.scaled(
                 w,
-                h,
+                target_h,
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
@@ -193,6 +256,8 @@ class GirlfriendAnimationWidget(QWidget):
 
         x = max(0, (w - self._scaled.width()) // 2)
         y = max(0, (h - self._scaled.height()) // 2)
+        if self._transparent_background:
+            y = max(0, int(h * 0.02))
         painter.drawPixmap(x, y, self._scaled)
 
     def sizeHint(self) -> QSize:

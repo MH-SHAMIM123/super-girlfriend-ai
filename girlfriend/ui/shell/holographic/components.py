@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Literal
 import psutil
 import pyqtgraph as pg
 from PyQt6.QtCore import Qt, QPointF, QTimer, QEvent
-from PyQt6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PyQt6.QtWidgets import (
     QDialog,
     QGraphicsDropShadowEffect,
@@ -424,10 +424,23 @@ class WireframeGlobe(QWidget):
 
         cx = self.width() / 2.0
         cy = self.height() / 2.0
-        r = min(self.width(), self.height()) / 2.0 - 8.0
+        r = min(self.width(), self.height()) / 2.0 - 10.0
 
-        painter.setPen(QPen(QColor(0, 243, 255, 30), 1.0))
+        glow = QRadialGradient(cx, cy, r * 1.15)
+        glow.setColorAt(0.0, QColor(0, 242, 255, 25))
+        glow.setColorAt(0.7, QColor(176, 38, 255, 12))
+        glow.setColorAt(1.0, QColor(5, 7, 13, 0))
+        painter.setBrush(glow)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawEllipse(QPointF(cx, cy), r * 1.08, r * 1.08)
+
+        painter.setPen(QPen(QColor(0, 242, 255, 40), 1.2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawEllipse(QPointF(cx, cy), r, r)
+
+        front_pen = QPen(QColor(0, 242, 255, 200), 1.1)
+        back_pen = QPen(QColor(0, 242, 255, 35), 0.8)
+        arc_pen = QPen(QColor(176, 38, 255, 120), 1.0)
 
         for lat in range(-75, 90, 15):
             lat_rad = math.radians(lat)
@@ -453,9 +466,9 @@ class WireframeGlobe(QWidget):
                 else:
                     points_back.append(pt)
 
-            painter.setPen(QPen(QColor(0, 243, 255, 180), 1.0))
+            painter.setPen(front_pen)
             self._draw_polyline(painter, points_front)
-            painter.setPen(QPen(QColor(0, 243, 255, 30), 0.8))
+            painter.setPen(back_pen)
             self._draw_polyline(painter, points_back)
 
         for lon in range(0, 180, 30):
@@ -480,9 +493,9 @@ class WireframeGlobe(QWidget):
                 else:
                     points_back.append(pt)
 
-            painter.setPen(QPen(QColor(0, 243, 255, 180), 1.0))
+            painter.setPen(arc_pen if lon % 60 == 0 else front_pen)
             self._draw_polyline(painter, points_front)
-            painter.setPen(QPen(QColor(0, 243, 255, 30), 0.8))
+            painter.setPen(back_pen)
             self._draw_polyline(painter, points_back)
 
     def _draw_polyline(self, painter: QPainter, points: list[QPointF]) -> None:
