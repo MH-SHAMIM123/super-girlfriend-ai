@@ -6,11 +6,10 @@ import logging
 import webbrowser
 from typing import Any, Optional
 
-from PyQt6.QtCore import Qt, QRectF
+from PyQt6.QtCore import Qt, QRectF, QTimer
 from PyQt6.QtGui import QColor, QFont
 from PyQt6.QtWidgets import (
     QFileDialog,
-    QGraphicsDropShadowEffect,
     QGraphicsProxyWidget,
     QGraphicsView,
     QHBoxLayout,
@@ -21,7 +20,19 @@ from PyQt6.QtWidgets import (
 
 from girlfriend.bootstrap.application import ApplicationBootstrap
 from girlfriend.domain.modes import Breakpoint
-from girlfriend.services.events import CommandExecuted
+from girlfriend.services.events import (
+    AssistantResponseGenerated,
+    CommandExecuted,
+    EmotionChanged,
+    EventLogEntry,
+    MessageReceived,
+    ModuleStateChanged,
+    OrchestrationModeChanged,
+    PipelineTraceRecorded,
+    SystemHealthAlert,
+    TelemetryUpdated,
+    utc_now,
+)
 from girlfriend.ui.bridge.event_ui_bridge import EventUiBridge
 from girlfriend.ui.modules.avatar import AvatarModule
 from girlfriend.ui.modules.chat import ChatModule
@@ -29,21 +40,36 @@ from girlfriend.ui.shell.frameless_window import FramelessMainWindow
 from girlfriend.ui.shell.holographic.components import (
     BeveledButton,
     BeveledNeonPanel,
+    CommandDeckGlassPanel,
     CpuRamTelemetryWidget,
+    DataStreamWidget,
     DiagnosticsWidget,
     ModuleRegistryDialog,
     NetworkTelemetryWidget,
+    TelemetryGlobeWidget,
 )
 from girlfriend.ui.shell.holographic.items import (
     HudHeaderFrameItem,
+    LayoutDebugOverlayItem,
     RadarHudItem,
     ScanlineOverlayItem,
 )
-from girlfriend.ui.shell.holographic.layout_spec import DESIGN_H, DESIGN_W, LayoutSpec
+from girlfriend.ui.shell.holographic.layout_spec import (
+    DESIGN_H,
+    DESIGN_W,
+    LayoutSpec,
+    Z_BACKGROUND,
+    Z_COMMAND_DECK,
+    Z_HUD,
+    Z_LAYOUT_DEBUG,
+    Z_SCANLINE,
+    iter_layout_regions,
+)
 from girlfriend.ui.shell.holographic.scene import HolographicScene
 from girlfriend.ui.themes.theme_provider import ThemeProvider, normalize_theme
 from girlfriend.utils.background_tasks import BackgroundTaskRunner
 from girlfriend.utils.config_manager import ConfigManager
+from girlfriend.utils.helpers import env_flag
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +105,8 @@ class HolographicShell(FramelessMainWindow):
         self._layout = LayoutSpec.default()
         self.hud_amber_mode = False
         self._radar_item: RadarHudItem | None = None
+        self._data_stream: DataStreamWidget | None = None
+        self._deck_glass: CommandDeckGlassPanel | None = None
 
         win_w = self._config.get_int("window_width", DESIGN_W)
         win_h = self._config.get_int("window_height", DESIGN_H)
@@ -132,7 +160,27 @@ class HolographicShell(FramelessMainWindow):
         if self._config.get_bool("voice_enabled", True):
             self._bootstrap.start_voice()
 
+        QTimer.singleShot(0, self._fit_scene_to_view)
+        QTimer.singleShot(100, self._on_post_show_layout)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
         self._fit_scene_to_view()
+        self._refresh_scene()
+
+    def _on_post_show_layout(self) -> None:
+        """Re-fit scene and force all proxies visible after first paint."""
+        self._fit_scene_to_view()
+        self._refresh_scene()
+        for item in self.scene.items():
+            if isinstance(item, QGraphicsProxyWidget):
+                item.setVisible(True)
+                item.setOpacity(1.0)
+                item.setEnabled(True)
+                w = item.widget()
+                if w is not None:
+                    w.setVisible(True)
+                    w.show()
 
     def _refresh_scene(self) -> None:
         """Force a full scene repaint after all proxies/items are mounted."""
@@ -155,6 +203,8 @@ class HolographicShell(FramelessMainWindow):
         self.scene.setSceneRect(scene_rect)
         self.view.fitInView(scene_rect, Qt.AspectRatioMode.KeepAspectRatio)
         self.view.centerOn(DESIGN_W / 2.0, DESIGN_H / 2.0)
+        self.scene.invalidate(scene_rect)
+        self.view.viewport().update()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -165,9 +215,11 @@ class HolographicShell(FramelessMainWindow):
         widget: QWidget,
         rect,
         *,
-        z: float = 0,
+        z: float = Z_HUD,
     ) -> QGraphicsProxyWidget:
         widget.setVisible(True)
+        widget.show()
+        widget.raise_()
         widget.resize(max(1, int(rect.w)), max(1, int(rect.h)))
         widget.setMinimumSize(max(1, int(rect.w)), max(1, int(rect.h)))
         proxy = self.scene.addWidget(widget)
@@ -175,38 +227,52 @@ class HolographicShell(FramelessMainWindow):
         proxy.setZValue(z)
         proxy.setVisible(True)
         proxy.setOpacity(1.0)
+        proxy.setEnabled(True)
         return proxy
+
+    def _place_item(self, item, rect, *, z: float = Z_HUD) -> None:
+        item.setPos(rect.x, rect.y)
+        item.setZValue(z)
+        item.setVisible(True)
+        item.setOpacity(1.0)
+        self.scene.addItem(item)
+
+    def _place_neon_panel(self, panel: BeveledNeonPanel, rect, *, z: float = Z_HUD) -> QGraphicsProxyWidget:
+        panel.set_proxy_mode(True)
+        panel.resize(int(rect.w), int(rect.h))
+        return self._place_widget(panel, rect, z=z)
 
     def _mount_hud(self) -> None:
         registry = self._bootstrap.module_registry
         self._notify_breakpoint(Breakpoint.WIDE)
 
-        self.scene.addItem(HudHeaderFrameItem(DESIGN_W, 130))
-
         spec = self._layout
         header = spec.header
+
+        header_frame = HudHeaderFrameItem(DESIGN_W, 130)
+        header_frame.setZValue(Z_BACKGROUND)
+        self.scene.addItem(header_frame)
+
+        self._deck_glass = CommandDeckGlassPanel(border_color=QColor("#00F3FF"))
+        self._deck_glass.resize(int(spec.command_deck_base.w), int(spec.command_deck_base.h))
+        self._place_widget(self._deck_glass, spec.command_deck_base, z=Z_COMMAND_DECK)
 
         lbl_adv = QLabel("ADVANCED CONTROL INTERFACE")
         lbl_adv.setFont(QFont("Orbitron", 10, QFont.Weight.Bold))
         lbl_adv.setStyleSheet("color: #7a8499; letter-spacing: 3px; background: transparent;")
         lbl_adv.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_adv.resize(int(header.w), 22)
-        self._place_widget(lbl_adv, type(spec.header)(header.x, header.y, header.w, 22), z=10)
+        self._place_widget(lbl_adv, type(spec.header)(header.x, header.y, header.w, 22), z=Z_HUD)
 
         lbl_sg = QLabel("SUPER GIRLFRIEND")
         lbl_sg.setFont(QFont("Orbitron", 32, QFont.Weight.Bold))
         lbl_sg.setStyleSheet("color: #FF00FF; letter-spacing: 5px; background: transparent;")
         lbl_sg.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_sg.resize(int(header.w), 52)
-        sg_glow = QGraphicsDropShadowEffect(lbl_sg)
-        sg_glow.setBlurRadius(24)
-        sg_glow.setColor(QColor("#FF00FF"))
-        sg_glow.setOffset(0, 0)
-        lbl_sg.setGraphicsEffect(sg_glow)
         self._place_widget(
             lbl_sg,
             type(spec.header)(header.x, header.y + 22, header.w, 52),
-            z=10,
+            z=Z_HUD,
         )
 
         lbl_mci = QLabel("MISSION CONTROL INTERFACE")
@@ -217,7 +283,7 @@ class HolographicShell(FramelessMainWindow):
         self._place_widget(
             lbl_mci,
             type(spec.header)(header.x, header.y + 74, header.w, 22),
-            z=10,
+            z=Z_HUD,
         )
 
         chat_module = registry.dashboard_modules().get("chat")
@@ -228,48 +294,66 @@ class HolographicShell(FramelessMainWindow):
             chat_widget = chat_module.create_widget(chat_container)
             chat_panel = BeveledNeonPanel("CHAT", border_color=QColor("#00F3FF"))
             chat_panel.set_body_widget(chat_widget)
-            chat_panel.resize(int(spec.chat.w), int(spec.chat.h))
-            self._place_widget(chat_panel, spec.chat, z=20)
+            self._place_neon_panel(chat_panel, spec.chat, z=Z_HUD)
+
+        self._data_stream = DataStreamWidget()
+        stream_panel = BeveledNeonPanel("DATA STREAM", border_color=QColor("#00FF66"))
+        stream_panel.set_body_widget(self._data_stream)
+        self._place_neon_panel(stream_panel, spec.data_stream, z=Z_HUD)
+        self._data_stream.subscribe(self._bridge)
+        for entry in self._bootstrap.event_tap.recent(12):
+            self._data_stream.push_line(f"EventBus: {entry.event_type}")
 
         avatar_module = registry.dashboard_modules().get("avatar")
         if isinstance(avatar_module, AvatarModule):
             self._relay.bind(*avatar_module.tts_callbacks())
             hero = avatar_module.create_hero_widget(None)
             hero.resize(int(spec.avatar.w), int(spec.avatar.h))
-            self._place_widget(hero, spec.avatar, z=5)
+            self._place_widget(hero, spec.avatar, z=Z_HUD)
+
+        globe_panel = BeveledNeonPanel("TELEMETRY GLOBE", border_color=QColor("#00F3FF"))
+        globe_widget = TelemetryGlobeWidget(globe_panel)
+        globe_panel.set_body_widget(globe_widget)
+        self._place_neon_panel(globe_panel, spec.telemetry_globe, z=Z_HUD)
 
         sys_panel = BeveledNeonPanel("SYSTEM STATUS", border_color=QColor("#00F3FF"))
         self.sys_telemetry = CpuRamTelemetryWidget(sys_panel)
         sys_panel.set_body_widget(self.sys_telemetry)
-        sys_panel.resize(int(spec.system_status.w), int(spec.system_status.h))
-        self._place_widget(sys_panel, spec.system_status, z=20)
+        self._place_neon_panel(sys_panel, spec.system_status, z=Z_HUD)
 
         net_panel = BeveledNeonPanel("NETWORK ACTIVITY", border_color=QColor("#FF00FF"))
         self.net_telemetry = NetworkTelemetryWidget(net_panel)
         net_panel.set_body_widget(self.net_telemetry)
-        net_panel.resize(int(spec.network.w), int(spec.network.h))
-        self._place_widget(net_panel, spec.network, z=20)
+        self._place_neon_panel(net_panel, spec.network, z=Z_HUD)
 
         diag_panel = BeveledNeonPanel("DIAGNOSTICS", border_color=QColor("#00F3FF"))
         self.diag_telemetry = DiagnosticsWidget(diag_panel)
-        self.diag_telemetry.globe.setMinimumSize(130, 130)
         diag_panel.set_body_widget(self.diag_telemetry)
-        diag_panel.resize(int(spec.diagnostics.w), int(spec.diagnostics.h))
-        self._place_widget(diag_panel, spec.diagnostics, z=20)
+        self._place_neon_panel(diag_panel, spec.diagnostics, z=Z_HUD)
 
         self._add_command_deck()
         self._add_footer_bar()
 
         self._radar_item = RadarHudItem(spec.radar.w, spec.radar.h)
-        self._radar_item.setPos(spec.radar.x, spec.radar.y)
-        self._radar_item.setZValue(40)
-        self._radar_item.setVisible(True)
-        self._radar_item.setOpacity(1.0)
-        self.scene.addItem(self._radar_item)
+        self._place_item(self._radar_item, spec.radar, z=Z_HUD)
 
         scanline = ScanlineOverlayItem(DESIGN_W, DESIGN_H)
-        scanline.setZValue(1000)
+        scanline.setZValue(Z_SCANLINE)
         self.scene.addItem(scanline)
+
+        if env_flag("SGF_DEBUG"):
+            for name, rect in iter_layout_regions(spec):
+                logger.info(
+                    "Layout slot %s: x=%.0f y=%.0f w=%.0f h=%.0f",
+                    name,
+                    rect.x,
+                    rect.y,
+                    rect.w,
+                    rect.h,
+                )
+            debug_overlay = LayoutDebugOverlayItem(spec)
+            debug_overlay.setZValue(Z_LAYOUT_DEBUG)
+            self.scene.addItem(debug_overlay)
 
         for mod in registry.dashboard_modules().values():
             mod.subscribe(self._bootstrap.event_bus, self._bridge)
@@ -283,7 +367,7 @@ class HolographicShell(FramelessMainWindow):
         for rect, (label, handler, color) in zip(self._layout.command_row1, row1_actions):
             btn = BeveledButton(label, accent_color=color)
             btn.clicked.connect(handler)
-            self._place_widget(btn, rect, z=25)
+            self._place_widget(btn, rect, z=Z_COMMAND_DECK)
 
         row2_actions = (
             ("🌐 Open Browser", self._on_browser_clicked, QColor("#00F3FF")),
@@ -293,7 +377,7 @@ class HolographicShell(FramelessMainWindow):
         for rect, (label, handler, color) in zip(self._layout.command_row2, row2_actions):
             btn = BeveledButton(label, accent_color=color)
             btn.clicked.connect(handler)
-            self._place_widget(btn, rect, z=25)
+            self._place_widget(btn, rect, z=Z_COMMAND_DECK)
 
     def _add_footer_bar(self) -> None:
         footer = QWidget()
@@ -319,7 +403,7 @@ class HolographicShell(FramelessMainWindow):
         footer_layout.addWidget(self.btn_power)
 
         footer.resize(int(self._layout.footer.w), int(self._layout.footer.h))
-        self._place_widget(footer, self._layout.footer, z=25)
+        self._place_widget(footer, self._layout.footer, z=Z_COMMAND_DECK)
 
     def _on_home_clicked(self) -> None:
         self._bootstrap.event_bus.publish(
@@ -384,7 +468,11 @@ class HolographicShell(FramelessMainWindow):
                     w.border_color = color_a
                 else:
                     w.border_color = color_b
-                w.glow.setColor(w.border_color)
+                if not w._proxy_mode:
+                    w.glow.setColor(w.border_color)
+                w.update()
+            elif isinstance(w, CommandDeckGlassPanel):
+                w.border_color = color_a
                 w.update()
             elif isinstance(w, BeveledButton):
                 if w.accent_color.name().upper() in ("#00F3FF", "#FFAA00"):
@@ -418,10 +506,58 @@ class HolographicShell(FramelessMainWindow):
 
     def _wire_event_bus(self) -> None:
         bus = self._bootstrap.event_bus
+
+        def _assistant(ev: AssistantResponseGenerated) -> None:
+            self._bridge.assistant_response.emit(ev)
+            meta = ev.router_metadata or {}
+            latency = meta.get("latency_ms")
+            if latency is not None:
+                self._bootstrap.telemetry_store.set_api_latency_ms(float(latency))
+
+        def _telemetry(ev: TelemetryUpdated) -> None:
+            self._bridge.telemetry_updated.emit(ev)
+            if self._data_stream is not None and "cpu_pct" in ev.changed_fields:
+                self._data_stream.push_line(
+                    f"Telemetry: CPU at {int(ev.snapshot.cpu_pct)}%"
+                )
+
+        bus.subscribe(EmotionChanged, lambda ev: self._bridge.emotion_changed.emit(ev.new_emotion))
+        bus.subscribe(AssistantResponseGenerated, _assistant)
+        bus.subscribe(TelemetryUpdated, _telemetry)
+        bus.subscribe(SystemHealthAlert, lambda ev: self._bridge.health_alert.emit(ev))
+        bus.subscribe(CommandExecuted, lambda ev: self._bridge.command_executed.emit(ev))
+        bus.subscribe(PipelineTraceRecorded, lambda ev: self._bridge.pipeline_trace.emit(ev))
+        bus.subscribe(ModuleStateChanged, lambda ev: self._bridge.module_state_changed.emit(ev))
         bus.subscribe(
-            CommandExecuted,
-            lambda ev: self._bridge.command_executed.emit(ev),
+            OrchestrationModeChanged,
+            lambda ev: self._bridge.mode_changed.emit(ev.mode),
         )
+        bus.subscribe(
+            MessageReceived,
+            lambda ev: logger.debug("message_received chars=%d", len(ev.content or "")),
+        )
+
+        for et in (
+            MessageReceived,
+            AssistantResponseGenerated,
+            CommandExecuted,
+            EmotionChanged,
+            SystemHealthAlert,
+            TelemetryUpdated,
+            PipelineTraceRecorded,
+            ModuleStateChanged,
+            OrchestrationModeChanged,
+        ):
+            bus.subscribe(
+                et,
+                lambda ev, event_type=et: self._bridge.event_logged.emit(
+                    EventLogEntry(
+                        timestamp=utc_now(),
+                        event_type=getattr(event_type, "__name__", str(event_type)),
+                        summary=str(ev)[:240],
+                    )
+                ),
+            )
 
     def _wire_menu(self) -> None:
         bar = self.menuBar()

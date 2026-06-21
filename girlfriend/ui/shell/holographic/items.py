@@ -9,18 +9,27 @@ from PyQt6.QtCore import QPointF, QRectF, QTimer, Qt
 from PyQt6.QtGui import QBrush, QColor, QConicalGradient, QPainter, QPen
 from PyQt6.QtWidgets import QGraphicsItem, QGraphicsObject
 
-from girlfriend.ui.shell.holographic.layout_spec import DESIGN_H, DESIGN_W
+from girlfriend.ui.shell.holographic.layout_spec import (
+    DESIGN_H,
+    DESIGN_W,
+    LayoutSpec,
+    Z_BACKGROUND,
+    Z_LAYOUT_DEBUG,
+    Z_SCANLINE,
+    iter_layout_regions,
+)
 
 
 class ScanlineOverlayItem(QGraphicsObject):
-    """Full-scene CRT scanline overlay with subtle animated offset."""
+    """Full-scene CRT scanline overlay with continuous top-to-bottom sweep."""
 
     def __init__(self, width: float = DESIGN_W, height: float = DESIGN_H) -> None:
         super().__init__()
         self._width = width
         self._height = height
-        self._offset = 0
-        self.setZValue(1000)
+        self._scroll_y = 0.0
+        self._sweep_y = 0.0
+        self.setZValue(Z_SCANLINE)
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations, False)
 
         self._timer = QTimer(self)
@@ -28,7 +37,8 @@ class ScanlineOverlayItem(QGraphicsObject):
         self._timer.start(50)
 
     def _tick(self) -> None:
-        self._offset = (self._offset + 1) % 6
+        self._scroll_y = (self._scroll_y + 1.0) % 6.0
+        self._sweep_y = (self._sweep_y + 2.5) % self._height
         self.update()
 
     def boundingRect(self) -> QRectF:
@@ -36,8 +46,18 @@ class ScanlineOverlayItem(QGraphicsObject):
 
     def paint(self, painter: QPainter, option, widget=None) -> None:
         painter.setPen(Qt.PenStyle.NoPen)
-        for y in range(int(self._offset), int(self._height), 3):
+        spacing = 3
+        for y in range(int(self._scroll_y), int(self._height), spacing):
             painter.fillRect(QRectF(0, y, self._width, 1), QColor(0, 0, 0, 18))
+
+        sweep_h = 4.0
+        grad_alpha = 35
+        for i in range(int(sweep_h)):
+            sy = self._sweep_y + i
+            if sy >= self._height:
+                continue
+            alpha = int(grad_alpha * (1.0 - i / sweep_h))
+            painter.fillRect(QRectF(0, sy, self._width, 1), QColor(0, 243, 255, alpha))
 
 
 class RadarHudItem(QGraphicsObject):
@@ -136,7 +156,7 @@ class HudHeaderFrameItem(QGraphicsItem):
         super().__init__()
         self._width = width
         self._height = height
-        self.setZValue(-50)
+        self.setZValue(Z_BACKGROUND)
 
     def boundingRect(self) -> QRectF:
         return QRectF(0, 0, self._width, self._height)
@@ -159,3 +179,41 @@ class HudHeaderFrameItem(QGraphicsItem):
         # Top accent lines
         painter.setPen(QPen(QColor(255, 0, 255, 35), 1.0))
         painter.drawLine(700, 130, 1220, 130)
+
+
+_DEBUG_COLORS = (
+    QColor(0, 243, 255, 60),
+    QColor(255, 0, 255, 60),
+    QColor(0, 255, 120, 60),
+    QColor(255, 170, 0, 60),
+    QColor(120, 120, 255, 60),
+)
+
+
+class LayoutDebugOverlayItem(QGraphicsObject):
+    """Draws colored boundary rects for every layout slot (SGF_DEBUG only)."""
+
+    def __init__(self, spec: LayoutSpec) -> None:
+        super().__init__()
+        self._spec = spec
+        self._width = DESIGN_W
+        self._height = DESIGN_H
+        self.setZValue(Z_LAYOUT_DEBUG)
+        self.setVisible(True)
+        self.setOpacity(1.0)
+
+    def boundingRect(self) -> QRectF:
+        return QRectF(0, 0, self._width, self._height)
+
+    def paint(self, painter: QPainter, option, widget=None) -> None:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        for idx, (name, rect) in enumerate(iter_layout_regions(self._spec)):
+            color = _DEBUG_COLORS[idx % len(_DEBUG_COLORS)]
+            fill = QColor(color.red(), color.green(), color.blue(), 35)
+            border = QColor(color.red(), color.green(), color.blue(), 180)
+            box = QRectF(rect.x, rect.y, rect.w, rect.h)
+            painter.fillRect(box, fill)
+            painter.setPen(QPen(border, 2.0))
+            painter.drawRect(box)
+            painter.setPen(QPen(border, 1.0))
+            painter.drawText(box.adjusted(4, 4, -4, -4), int(Qt.AlignmentFlag.AlignTop), name)

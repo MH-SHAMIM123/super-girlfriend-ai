@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import math
+import random
 import shutil
 import time
+from typing import TYPE_CHECKING
 
 import psutil
 import pyqtgraph as pg
@@ -22,7 +24,11 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from girlfriend.services.events import EventLogEntry
 from girlfriend.services.module_registry import ModuleRegistry
+
+if TYPE_CHECKING:
+    from girlfriend.ui.bridge.event_ui_bridge import EventUiBridge
 
 
 class BeveledNeonPanel(QWidget):
@@ -61,6 +67,29 @@ class BeveledNeonPanel(QWidget):
         self.glow.setOffset(0, 0)
         self.setGraphicsEffect(self.glow)
 
+        self._flicker = 1.0
+        self._proxy_mode = False
+        self._flicker_timer = QTimer(self)
+        self._flicker_timer.timeout.connect(self._tick_flicker)
+        self._flicker_timer.start(90)
+
+    def set_proxy_mode(self, enabled: bool) -> None:
+        """Disable QGraphicsDropShadowEffect when embedded via QGraphicsProxyWidget."""
+        self._proxy_mode = enabled
+        if enabled:
+            self.setGraphicsEffect(None)
+        else:
+            self.setGraphicsEffect(self.glow)
+
+    def _tick_flicker(self) -> None:
+        self._flicker = random.uniform(0.65, 1.0)
+        if not self._proxy_mode:
+            blur = int(14 + self._flicker * 10)
+            self.glow.setBlurRadius(blur)
+            c = self.border_color
+            self.glow.setColor(QColor(c.red(), c.green(), c.blue(), int(180 * self._flicker)))
+        self.update()
+
     def set_body_widget(self, widget: QWidget) -> None:
         self.body_layout.addWidget(widget)
 
@@ -87,14 +116,17 @@ class BeveledNeonPanel(QWidget):
         painter.setPen(QPen(QColor(255, 255, 255, 25), 1.0))
         painter.drawPath(path)
 
-        pen_glow = QPen(self.border_color, 2.5)
+        bc = self.border_color
+        border_alpha = int(255 * self._flicker)
+        flicker_color = QColor(bc.red(), bc.green(), bc.blue(), border_alpha)
+        pen_glow = QPen(flicker_color, 2.5)
         painter.setPen(pen_glow)
         painter.drawLine(QPointF(0.0, bevel), QPointF(bevel, 0.0))
         painter.drawLine(QPointF(w - bevel, 0.0), QPointF(w, bevel))
         painter.drawLine(QPointF(0.0, h - bevel), QPointF(bevel, h))
         painter.drawLine(QPointF(w - bevel, h), QPointF(w, h - bevel))
 
-        painter.setPen(QPen(self.border_color, 1.5))
+        painter.setPen(QPen(flicker_color, 1.5))
         painter.drawLine(QPointF(20, 38), QPointF(w - 20, 38))
 
 
@@ -263,6 +295,118 @@ class WireframeGlobe(QWidget):
                 painter.drawLine(p1, p2)
 
 
+class TelemetryGlobeWidget(QWidget):
+    """Standalone telemetry globe panel for center-right HUD placement."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setMinimumSize(220, 220)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(0)
+        self.globe = WireframeGlobe(self)
+        self.globe.setMinimumSize(200, 200)
+        layout.addWidget(self.globe, 1)
+
+
+class DataStreamWidget(QWidget):
+    """Matrix-style vertical scrolling event log."""
+
+    _MAX_LINES = 40
+    _LINE_HEIGHT = 16
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._lines: list[str] = []
+        self._scroll_offset = 0.0
+        self.setMinimumHeight(80)
+
+        self._scroll_timer = QTimer(self)
+        self._scroll_timer.timeout.connect(self._tick_scroll)
+        self._scroll_timer.start(40)
+
+        self.push_line("System: HolographicShell initialized")
+        self.push_line("EventBus: awaiting telemetry stream")
+
+    def push_line(self, text: str) -> None:
+        self._lines.append(text[:120])
+        if len(self._lines) > self._MAX_LINES:
+            self._lines.pop(0)
+        self.update()
+
+    def seed_lines(self, lines: list[str]) -> None:
+        for line in lines:
+            self.push_line(line)
+
+    def subscribe(self, bridge: "EventUiBridge") -> None:
+        bridge.event_logged.connect(self._on_event_logged)
+
+    def _on_event_logged(self, ev: object) -> None:
+        if not isinstance(ev, EventLogEntry):
+            return
+        self.push_line(f"EventBus: {ev.event_type}")
+
+    def _tick_scroll(self) -> None:
+        self._scroll_offset += 0.6
+        if self._scroll_offset >= self._LINE_HEIGHT:
+            self._scroll_offset -= self._LINE_HEIGHT
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.fillRect(self.rect(), QColor(0, 0, 0, 60))
+
+        font = QFont("Consolas", 8)
+        painter.setFont(font)
+        y = float(self.height()) - self._scroll_offset
+        for line in reversed(self._lines):
+            y -= self._LINE_HEIGHT
+            if y + self._LINE_HEIGHT < 0:
+                break
+            if y > self.height():
+                continue
+            color = QColor(0, 255, 120, 200) if "Telemetry" in line else QColor(0, 243, 255, 180)
+            painter.setPen(color)
+            painter.drawText(8, int(y + self._LINE_HEIGHT - 4), line)
+
+
+class CommandDeckGlassPanel(QWidget):
+    """Semi-transparent glass base plate for the command deck."""
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        border_color: QColor | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.border_color = border_color or QColor("#00F3FF")
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        w = float(self.width())
+        h = float(self.height())
+        bevel = 18.0
+
+        path = QPainterPath()
+        path.moveTo(0.0, bevel)
+        path.lineTo(bevel, 0.0)
+        path.lineTo(w - bevel, 0.0)
+        path.lineTo(w, bevel)
+        path.lineTo(w, h - bevel)
+        path.lineTo(w - bevel, h)
+        path.lineTo(bevel, h)
+        path.lineTo(0.0, h - bevel)
+        path.closeSubpath()
+
+        painter.fillPath(path, QColor(12, 15, 28, 120))
+        bc = self.border_color
+        painter.setPen(QPen(QColor(bc.red(), bc.green(), bc.blue(), 80), 1.5))
+        painter.drawPath(path)
+
+
 class CpuRamTelemetryWidget(QWidget):
     """PyQtGraph System Status component."""
 
@@ -408,35 +552,24 @@ class NetworkTelemetryWidget(QWidget):
 
 
 class DiagnosticsWidget(QWidget):
-    """Diagnostics module with rotating globe and system metrics."""
+    """Diagnostics module with system metrics (globe lives in TelemetryGlobeWidget)."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setMinimumSize(140, 140)
-        layout = QHBoxLayout(self)
+        self.setMinimumSize(140, 80)
+        layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(12)
+        layout.setSpacing(14)
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        self.globe = WireframeGlobe(self)
-        self.globe.setMinimumSize(120, 120)
-        layout.addWidget(self.globe, 1)
-
-        stats = QWidget(self)
-        stats.setStyleSheet("background: transparent;")
-        stats_layout = QVBoxLayout(stats)
-        stats_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        stats_layout.setSpacing(14)
-
-        self.proc_lbl = QLabel("PROCESSES: 0", stats)
-        self.temp_lbl = QLabel("SYS TEMP: 39°C", stats)
-        self.disk_lbl = QLabel("DISK C: 0 GB", stats)
+        self.proc_lbl = QLabel("PROCESSES: 0", self)
+        self.temp_lbl = QLabel("SYS TEMP: 39°C", self)
+        self.disk_lbl = QLabel("DISK C: 0 GB", self)
 
         for lbl in (self.proc_lbl, self.temp_lbl, self.disk_lbl):
             lbl.setFont(QFont("Orbitron", 8, QFont.Weight.Bold))
             lbl.setStyleSheet("color: #7a8499; letter-spacing: 1px;")
-            stats_layout.addWidget(lbl)
-
-        layout.addWidget(stats, 1)
+            layout.addWidget(lbl)
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll_diagnostics)

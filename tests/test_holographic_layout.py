@@ -38,6 +38,13 @@ def test_layout_spec_relative_and_fits_canvas() -> None:
     spec = LayoutSpec.default()
     assert layout_fits_canvas(spec)
     assert spec.chat.x >= 0
+    assert spec.data_stream.y >= spec.chat.bottom
+    assert spec.data_stream.x == spec.chat.x
+    assert spec.telemetry_globe.w >= 200
+    assert abs(spec.avatar.x + spec.avatar.w / 2 - DESIGN_W / 2) < 4.0
+    assert abs(spec.radar.x + spec.radar.w / 2 - DESIGN_W / 2) < 4.0
+    assert spec.command_deck_base.y <= spec.command_row1[0].y
+    assert spec.command_deck_base.bottom >= spec.command_row2[0].bottom
     assert spec.footer.bottom <= DESIGN_H
     assert spec.radar.bottom <= spec.footer.y
     assert abs(spec.radar.x + spec.radar.w / 2 - DESIGN_W / 2) < 2.0
