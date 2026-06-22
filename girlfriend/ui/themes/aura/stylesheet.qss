@@ -47,10 +47,9 @@ QPushButton#AuraNavItem, QPushButton#AuraNavItemActive {
   padding: 0;
 }
 
-QPushButton#AuraNavItem:hover {
-  background: rgba(0, 255, 255, 0.12);
-  color: #e0e0e0;
-  border: 1px solid rgba(0, 255, 255, 0.25);
+QPushButton#AuraNavItem:hover, QPushButton#AuraNavItemActive:hover {
+  background: transparent;
+  border: none;
 }
 
 QPushButton#AuraNavItemActive {

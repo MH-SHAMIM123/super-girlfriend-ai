@@ -229,6 +229,7 @@ class _NavItemButton(QPushButton):
         self._label_text = label
         self._subtitle = subtitle
         self._active = item_id == "ai_assistant"
+        self._hover = False
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedHeight(40 if not subtitle else 46)
         self.setObjectName("AuraNavItemActive" if self._active else "AuraNavItem")
@@ -288,19 +289,33 @@ class _NavItemButton(QPushButton):
             self._title.fontMetrics().elidedText(self._label_text, Qt.TextElideMode.ElideRight, avail)
         )
 
+    def enterEvent(self, event) -> None:
+        self._hover = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hover = False
+        self.update()
+        super().leaveEvent(event)
+
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         if not painter.isActive():
             return
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = float(self.width()), float(self.height())
         path = QPainterPath()
-        path.addRoundedRect(0, 0, self.width(), self.height(), 10, 10)
+        path.addRoundedRect(0.5, 0.5, w - 1.0, h - 1.0, 10, 10)
+        painter.setClipPath(path)
         if self._active:
-            grad = QLinearGradient(0, 0, self.width(), 0)
-            grad.setColorAt(0.0, _color(AURA.primary, 55))
-            grad.setColorAt(1.0, _color(AURA.primary, 10))
+            grad = QLinearGradient(0, 0, w, 0)
+            grad.setColorAt(0.0, _color(AURA.primary, 45))
+            grad.setColorAt(1.0, _color(AURA.primary, 8))
             painter.fillPath(path, grad)
-            painter.fillRect(0, 8, 3, self.height() - 16, _color(AURA.primary, 230))
+            painter.fillRect(5, 10, 2, int(h) - 20, _color(AURA.primary, 210))
+        elif self._hover:
+            painter.fillPath(path, _color(AURA.primary, 18))
 
 
 class AuraSidebar(QWidget):

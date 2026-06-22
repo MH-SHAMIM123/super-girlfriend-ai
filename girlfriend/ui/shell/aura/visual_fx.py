@@ -97,8 +97,9 @@ def paint_glass_panel(
     if not painter.isActive():
         return
     r = radius if radius is not None else float(AURA.radius_md)
+    inset = 0.5
     path = QPainterPath()
-    path.addRoundedRect(0.0, 0.0, width, height, r, r)
+    path.addRoundedRect(inset, inset, width - 2 * inset, height - 2 * inset, r, r)
 
     painter.fillPath(path, QColor(20, 20, 30, int(255 * 0.3)))
 
@@ -110,12 +111,9 @@ def paint_glass_panel(
     inner.setColorAt(1.0, _qcolor("#000000", 48))
     painter.fillPath(path, inner)
 
-    glow_alpha = int(72 * AURA.glow_intensity)
-    painter.setPen(QPen(_qcolor(border_color, glow_alpha), 1.6))
+    border_alpha = int(38 * AURA.glow_intensity)
+    painter.setPen(QPen(_qcolor(border_color, border_alpha), 1.0))
     painter.setBrush(Qt.BrushStyle.NoBrush)
-    painter.drawPath(path)
-
-    painter.setPen(QPen(_qcolor(border_color, int(48 * AURA.contrast_boost)), 1.0))
     painter.drawPath(path)
 
 
