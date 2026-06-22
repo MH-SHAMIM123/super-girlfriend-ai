@@ -18,6 +18,24 @@ _STAGE_LABELS = {
 }
 
 
+_PROVIDER_LABELS = {
+    "offline_responder": "Companion voice",
+    "ollama": "Ollama",
+    "ollama_last_chance": "Ollama",
+    "groq": "Groq",
+    "gemini": "Gemini",
+    "openai": "OpenAI",
+    "openai_complex": "OpenAI",
+    "claude": "Claude",
+    "claude_romantic": "Claude",
+}
+
+
+def _humanize_provider(detail: str) -> str:
+    key = (detail or "").strip().lower()
+    return _PROVIDER_LABELS.get(key, detail.replace("_", " ").title() if detail else "")
+
+
 def format_pipeline_thought(stages: tuple[PipelineStage, ...] | None) -> str:
     if not stages:
         return (
@@ -32,6 +50,8 @@ def format_pipeline_thought(stages: tuple[PipelineStage, ...] | None) -> str:
         if status == "skip":
             continue
         detail = getattr(stage, "detail", "") or ""
+        if name == "llm" and detail:
+            detail = _humanize_provider(detail)
         if detail:
             parts.append(f"{label}: {detail[:60]}")
         else:

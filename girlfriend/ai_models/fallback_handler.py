@@ -8,6 +8,8 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, Sequence
 
+from girlfriend.ai_models.local_offline_responder import offline_reply, summarize_provider_failures
+
 logger = logging.getLogger(__name__)
 
 
@@ -41,9 +43,10 @@ class FallbackHandler:
         system: Optional[str] = None,
         temperature: float = 0.7,
         max_tokens: int = 1024,
+        user_name: str = "Shamim",
+        memory_facts: Optional[Sequence[str]] = None,
     ) -> tuple[str, tuple[FallbackAttempt, ...]]:
         attempts: list[FallbackAttempt] = []
-        last_error = ""
 
         for label, fn in self._providers:
             try:
@@ -58,24 +61,21 @@ class FallbackHandler:
                     return text.strip(), tuple(attempts)
                 attempts.append(FallbackAttempt(label, False, "empty_response"))
             except Exception as exc:  # noqa: BLE001
-                last_error = str(exc)
+                detail = str(exc)
                 logger.warning("%s provider failed: %s", label, exc)
-                attempts.append(FallbackAttempt(label, False, last_error))
+                attempts.append(FallbackAttempt(label, False, detail))
 
-        offline = self._offline_message(prompt)
-        attempts.append(FallbackAttempt("offline_copy", True, "static_fallback"))
-        return offline, tuple(attempts)
-
-    @staticmethod
-    def _offline_message(user_prompt: str) -> str:
-        preview = (user_prompt or "").strip().replace("\n", " ")
-        if len(preview) > 160:
-            preview = preview[:157] + "..."
-        base = (
-            "I'm running in fully offline fallback mode because no cloud or local "
-            "model produced a response. Start Ollama or add GEMINI_API_KEY / "
-            "OPENAI_API_KEY / ANTHROPIC_API_KEY to your .env file, then try again."
+        reply = offline_reply(
+            prompt,
+            user_name=user_name,
+            memory_facts=memory_facts,
+            attempts=attempts,
         )
-        if preview:
-            return f"{base}\n\nI heard you say: {preview}"
-        return base
+        attempts.append(
+            FallbackAttempt(
+                "offline_responder",
+                True,
+                summarize_provider_failures(attempts),
+            )
+        )
+        return reply, tuple(attempts)

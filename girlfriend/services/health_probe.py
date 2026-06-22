@@ -48,7 +48,7 @@ class HealthProbe:
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
-                report = self._health.run_all_checks()
+                report = self._health.run_lightweight_checks()
                 for key, val in report.items():
                     if isinstance(val, dict) and val.get("ok") is False:
                         detail = val.get("detail", str(val))

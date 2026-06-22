@@ -11,12 +11,15 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, TYPE_CHECKING
 
 import psutil
 from sqlalchemy.exc import SQLAlchemyError
 
 from girlfriend.core.memory_system import MemorySystem
+
+if TYPE_CHECKING:
+    from girlfriend.ai_models.model_router import ModelRouter
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +29,10 @@ class HealthChecker:
     """Aggregates quick health probes suitable for UI badges or watchdogs."""
 
     memory: MemorySystem = field(default_factory=MemorySystem)
+    _router: Optional["ModelRouter"] = field(default=None, repr=False)
+
+    def attach_router(self, router: "ModelRouter") -> None:
+        self._router = router
 
     def check_microphone(self) -> dict[str, Any]:
         try:
@@ -65,9 +72,9 @@ class HealthChecker:
             "path": str(target),
         }
 
-    def check_process(self) -> dict[str, Any]:
+    def check_process(self, *, interval: float | None = None) -> dict[str, Any]:
         try:
-            cpu = psutil.cpu_percent(interval=0.2)
+            cpu = psutil.cpu_percent(interval=interval)
             vm = psutil.virtual_memory()
             return {
                 "ok": True,
@@ -126,18 +133,49 @@ class HealthChecker:
                 results[name] = False
         return {"ok": True, "modules": results}
 
+    def run_lightweight_checks(self) -> dict[str, Any]:
+        """Fast periodic checks — no mic open, no live LLM API calls."""
+        return {
+            "platform": sys.platform,
+            "python": sys.version.split()[0],
+            "database": self.check_database(),
+            "disk": self.check_disk(),
+            "process": self.check_process(interval=None),
+            "temp": self.check_temp_writable(),
+            "llm_providers": self.check_llm_providers(deep=False),
+        }
+
     def run_all_checks(self) -> dict[str, Any]:
         return {
             "platform": sys.platform,
             "python": sys.version.split()[0],
             "microphone": self.check_microphone(),
             "stt": self.check_stt_engines(),
+            "llm_providers": self.check_llm_providers(deep=True),
             "database": self.check_database(),
             "disk": self.check_disk(),
-            "process": self.check_process(),
+            "process": self.check_process(interval=0.2),
             "temp": self.check_temp_writable(),
             "optional_imports": self.check_optional_imports(),
         }
+
+    def check_llm_providers(self, *, deep: bool = False) -> dict[str, Any]:
+        try:
+            router = self._router
+            if router is None:
+                from girlfriend.ai_models.model_router import ModelRouter
+
+                router = ModelRouter()
+            probes = router.probe_providers(deep=deep)
+            any_ok = any(bool(v.get("ok")) for v in probes.values() if isinstance(v, dict))
+            configured = any(
+                bool(v.get("configured"))
+                for v in probes.values()
+                if isinstance(v, dict) and "configured" in v
+            )
+            return {"ok": any_ok or configured, "providers": probes, "deep": deep}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
 
     def summary_line(self) -> str:
         report = self.run_all_checks()

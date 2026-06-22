@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
 )
 
 from girlfriend.ui.shell.aura.widgets.avatar_hud import AuraAvatarHudWidget
+from girlfriend.ui.shell.aura.widgets.dialogue_card import AuraDialogueCard
 from girlfriend.ui.shell.aura.widgets.metric_card import MetricCardWidget
 from girlfriend.ui.shell.holographic.components import NeonSpeechWaveformWidget
 from girlfriend.ui.shell.holographic.premium_widgets import EnhancedWireframeGlobe
@@ -218,21 +219,9 @@ class AuraHeroSection(QWidget):
         self.avatar_hud.setMinimumSize(280, 340)
         avatar_col.addWidget(self.avatar_hud, 1, Qt.AlignmentFlag.AlignHCenter)
 
-        self._response = QLabel("", self)
-        self._response.setWordWrap(True)
-        self._response.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._response.setFont(body_font(11, semibold=True))
-        self._response.setStyleSheet(
-            f"color: {AURA.text_primary}; background: transparent; padding: 4px 12px;"
-        )
+        self._dialogue = AuraDialogueCard(self)
+        avatar_col.addWidget(self._dialogue)
 
-        self._status = QLabel("Ready when you are.", self)
-        self._status.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._status.setFont(body_font(8))
-        self._status.setStyleSheet(f"color: {AURA.text_muted}; background: transparent;")
-
-        avatar_col.addWidget(self._response)
-        avatar_col.addWidget(self._status)
         avatar_col.addStretch(1)
 
         root.addLayout(left, 42)
@@ -248,15 +237,14 @@ class AuraHeroSection(QWidget):
 
     def set_speaking(self, active: bool) -> None:
         self.avatar_hud.set_speaking(active)
-        if active:
-            self._status.setText("Listening…")
-            self._status.setStyleSheet(f"color: {AURA.primary}; background: transparent;")
-        else:
-            self._status.setText("Ready when you are.")
-            self._status.setStyleSheet(f"color: {AURA.text_muted}; background: transparent;")
+        self._dialogue.set_speaking(active)
 
-    def set_response(self, text: str) -> None:
-        self._response.setText(text)
+    def set_processing(self, hint: str = "Thinking…") -> None:
+        self._dialogue.set_processing(hint)
+
+    def set_response(self, text: str, *, local_voice: bool = False) -> None:
+        self._dialogue.set_link_mode(local=local_voice)
+        self._dialogue.set_message(text, animate=False)
 
 
 class SystemOverviewWidget(QWidget):
@@ -283,12 +271,36 @@ class SystemOverviewWidget(QWidget):
             row.addWidget(card, 1)
         layout.addLayout(row)
         self._gpu_sim = 41.0
+        self._telemetry_active = False
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._poll)
-        self._timer.start(500)
+        self._timer.start(5000)
         self._poll()
 
+    def apply_telemetry(self, cpu_pct: float, mem_pct: float) -> None:
+        self._telemetry_active = True
+        try:
+            freq = psutil.cpu_freq()
+            cpu_spec = f"{freq.current / 1000:.1f} GHz" if freq else "—"
+            vm = psutil.virtual_memory()
+            ram_spec = f"{vm.used / (1024**3):.1f} / {vm.total / (1024**3):.1f} GB"
+        except Exception:
+            cpu_spec, ram_spec = "—", "—"
+        self._cpu.update_metric(cpu_pct, cpu_spec)
+        self._ram.update_metric(mem_pct, ram_spec)
+
     def _poll(self) -> None:
+        if self._telemetry_active:
+            try:
+                disk = shutil.disk_usage("c:\\")
+                disk_pct = disk.used / disk.total * 100 if disk.total else 0
+                disk_spec = f"{disk.used / (1024**3):.1f} / {disk.total / (1024**3):.1f} GB"
+                self._disk.update_metric(disk_pct, disk_spec)
+            except OSError:
+                pass
+            self._gpu_sim = max(5.0, min(95.0, self._gpu_sim + random.uniform(-2, 2)))
+            self._gpu.update_metric(self._gpu_sim, "Integrated")
+            return
         cpu = psutil.cpu_percent(interval=None)
         ram = psutil.virtual_memory()
         try:
@@ -403,6 +415,11 @@ class NetworkActivityWidget(QWidget):
         self._download.update_value(max(0.0, down))
         self._upload.update_value(max(0.0, up))
 
+    def apply_telemetry(self, bytes_sec: int) -> None:
+        mbps = max(0.0, float(bytes_sec) * 8.0 / 1_000_000.0)
+        self._download.update_value(mbps * 0.65)
+        self._upload.update_value(mbps * 0.35)
+
 
 class AuraMetricsColumn(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -417,6 +434,10 @@ class AuraMetricsColumn(QWidget):
 
     def flash(self) -> None:
         self._overview.flash()
+
+    def apply_telemetry(self, snapshot) -> None:
+        self._overview.apply_telemetry(snapshot.cpu_pct, snapshot.memory_util_pct)
+        self._network.apply_telemetry(snapshot.network_bytes_sec)
 
 
 class _HealthDonut(QWidget):
@@ -492,17 +513,21 @@ class SystemHealthDonutWidget(QWidget):
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._poll)
-        self._timer.start(3000)
+        self._timer.start(8000)
         self._poll()
+
+    def apply_telemetry(self, cpu_pct: float, mem_pct: float) -> None:
+        score = int(max(50, min(99, 100 - (cpu_pct + mem_pct) / 4)))
+        label = "Excellent" if score >= 85 else ("Good" if score >= 70 else "Fair")
+        self._donut.set_score(score, label)
 
     def _poll(self) -> None:
         try:
             proc = psutil.cpu_percent(interval=None)
             ram = psutil.virtual_memory().percent
-            score = int(max(50, min(99, 100 - (proc + ram) / 4)))
+            self.apply_telemetry(proc, ram)
         except Exception:
-            score = 92
-        self._donut.set_score(score, "Excellent" if score >= 85 else "Good")
+            self._donut.set_score(92, "Excellent")
 
     def set_alert(self, message: str) -> None:
         perf = self._items.get("performance")

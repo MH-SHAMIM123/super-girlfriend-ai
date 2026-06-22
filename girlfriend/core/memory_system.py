@@ -281,6 +281,20 @@ class MemorySystem:
             row = s.scalars(select(UserFact).where(UserFact.fact_key == fact_key)).first()
             return str(row.fact_value) if row else None
 
+    def list_facts(self, limit: int = 20) -> list[dict[str, Any]]:
+        with self._session() as s:
+            rows = list(
+                s.scalars(
+                    select(UserFact)
+                    .order_by(UserFact.confidence.desc(), UserFact.learned_at.desc())
+                    .limit(max(1, limit))
+                ).all()
+            )
+        return [
+            {"key": str(r.fact_key), "value": str(r.fact_value), "confidence": int(r.confidence)}
+            for r in rows
+        ]
+
     def random_fact(self) -> Optional[tuple[str, str]]:
         with self._session() as s:
             row = s.scalars(select(UserFact).order_by(func.random()).limit(1)).first()

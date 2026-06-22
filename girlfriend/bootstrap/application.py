@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 from girlfriend.core.ai_orchestrator import AIOrchestrator
 from girlfriend.core.health_checker import HealthChecker
+from girlfriend.core.memory_system import MemorySystem
 from girlfriend.services.control_registry import ControlRegistry
 from girlfriend.services.event_bus import EventBus
 from girlfriend.services.event_tap import EventTap
@@ -30,6 +32,19 @@ from girlfriend.services.telemetry_store import TelemetryStore
 from girlfriend.utils.config_manager import ConfigManager
 
 logger = logging.getLogger(__name__)
+
+
+def _warm_llm_backends(router) -> None:
+    """Try Ollama auto-start and refresh provider cache without blocking UI."""
+    try:
+        from girlfriend.ai_models.ollama_starter import ensure_ollama_running
+
+        if ensure_ollama_running():
+            router.invalidate_local_cache()
+            logger.info("Ollama is reachable after warmup.")
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("LLM warmup skipped: %s", exc)
+
 
 _EVENT_TYPES = (
     MessageReceived,
@@ -79,11 +94,13 @@ class ApplicationBootstrap:
         tap = EventTap()
         tap.attach(bus, _EVENT_TYPES)
 
-        health = HealthChecker()
+        memory = MemorySystem()
+        health = HealthChecker(memory=memory)
         telemetry = TelemetryStore(event_bus=bus, control=control, health=health)
-        probe = HealthProbe(event_bus=bus, health=health, interval_sec=30.0)
+        probe = HealthProbe(event_bus=bus, health=health, interval_sec=60.0)
 
         orchestrator = AIOrchestrator(
+            memory=memory,
             require_wake_word=cfg.get_bool("require_wake_word", False),
             voice_enabled=cfg.get_bool("voice_enabled", True),
             stt_engine=str(cfg.get("stt_engine", "auto")),
@@ -103,9 +120,17 @@ class ApplicationBootstrap:
             on_tts_done=on_tts_done,
             health=health,
         )
+        health.attach_router(orchestrator.router)
         orchestrator.orchestration_service.attach_control_registry(control)
         orchestrator.orchestration_service.attach_module_registry(registry)
         orchestrator.router.set_provider_gate(control.is_provider_enabled)
+
+        threading.Thread(
+            target=_warm_llm_backends,
+            args=(orchestrator.router,),
+            name="LLMWarmup",
+            daemon=True,
+        ).start()
 
         return cls(
             config=cfg,

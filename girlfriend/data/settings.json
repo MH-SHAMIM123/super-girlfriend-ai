@@ -1,7 +1,7 @@
 {
   "theme": "aura",
   "primary_model": "auto",
-  "window_width": 1920,
-  "window_height": 1080,
+  "window_width": 1450,
+  "window_height": 816,
   "voice_enabled": true
 }

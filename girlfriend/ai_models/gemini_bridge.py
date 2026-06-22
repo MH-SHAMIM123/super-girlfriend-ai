@@ -24,30 +24,53 @@ class GeminiBridge:
         env_model = (SecurityManager.get_env("GEMINI_MODEL") or "").strip()
         self.model_name = env_model or str(self.model_name or "gemini-2.5-flash").strip()
 
+    def _model_chain(self) -> tuple[str, ...]:
+        primary = self.model_name
+        fallbacks = ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite")
+        chain: list[str] = []
+        for name in (primary, *fallbacks):
+            if name and name not in chain:
+                chain.append(name)
+        return tuple(chain)
+
     def is_configured(self) -> bool:
         return bool(self.api_key)
 
     def health_check(self) -> dict[str, Any]:
         if not self.is_configured():
             return {"ok": False, "configured": False, "error": "GEMINI_API_KEY is not set."}
-        try:
-            import google.generativeai as genai  # type: ignore import-not-found
+        errors: list[str] = []
+        for model_name in self._model_chain():
+            try:
+                import google.generativeai as genai  # type: ignore import-not-found
 
-            genai.configure(api_key=self.api_key)
-            model = genai.GenerativeModel(self.model_name)
-            resp = model.generate_content(
-                "Reply with the single word: pong",
-                generation_config={"max_output_tokens": 8, "temperature": 0.0},
-            )
-            text = self._extract_text(resp)
-            return {
-                "ok": bool(text),
-                "configured": True,
-                "probe_response": text[:32],
-            }
-        except Exception as exc:  # noqa: BLE001
-            logger.info("Gemini health check failed: %s", exc)
-            return {"ok": False, "configured": True, "error": str(exc)}
+                genai.configure(api_key=self.api_key)
+                model = genai.GenerativeModel(model_name)
+                resp = model.generate_content(
+                    "Reply with the single word: pong",
+                    generation_config={"max_output_tokens": 8, "temperature": 0.0},
+                )
+                text = self._extract_text(resp)
+                if text:
+                    return {
+                        "ok": True,
+                        "configured": True,
+                        "model": model_name,
+                        "probe_response": text[:32],
+                    }
+                errors.append(f"{model_name}: empty response")
+            except Exception as exc:  # noqa: BLE001
+                err = str(exc)
+                logger.info("Gemini health check failed for %s: %s", model_name, exc)
+                if "429" in err or "quota" in err.lower():
+                    errors.append(f"{model_name}: quota exceeded")
+                    continue
+                errors.append(f"{model_name}: {err[:120]}")
+        return {
+            "ok": False,
+            "configured": True,
+            "error": "; ".join(errors[:3]) or "Gemini probe failed.",
+        }
 
     def generate(
         self,
@@ -69,7 +92,6 @@ class GeminiBridge:
             ) from exc
 
         genai.configure(api_key=self.api_key)
-        model = genai.GenerativeModel(self.model_name)
 
         parts: list[str] = []
         if system:
@@ -77,22 +99,34 @@ class GeminiBridge:
         parts.append(f"User:\n{prompt}")
         full_prompt = "\n".join(parts)
 
-        try:
-            response = model.generate_content(
-                full_prompt,
-                generation_config={
-                    "temperature": float(temperature),
-                    "top_p": float(top_p),
-                    "max_output_tokens": int(max_tokens),
-                },
-            )
-        except Exception as exc:  # noqa: BLE001
-            raise RuntimeError(f"Gemini generation failed: {exc}") from exc
+        errors: list[str] = []
+        for model_name in self._model_chain():
+            model = genai.GenerativeModel(model_name)
+            try:
+                response = model.generate_content(
+                    full_prompt,
+                    generation_config={
+                        "temperature": float(temperature),
+                        "top_p": float(top_p),
+                        "max_output_tokens": int(max_tokens),
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001
+                err = str(exc)
+                if "429" in err or "quota" in err.lower():
+                    errors.append(f"{model_name}: quota")
+                    logger.warning("Gemini quota hit for %s, trying next model", model_name)
+                    continue
+                raise RuntimeError(f"Gemini generation failed: {exc}") from exc
 
-        text = self._extract_text(response)
-        if not text:
-            raise RuntimeError("Gemini returned an empty response.")
-        return text.strip()
+            text = self._extract_text(response)
+            if text:
+                return text.strip()
+            errors.append(f"{model_name}: empty")
+
+        if errors:
+            raise RuntimeError(f"Gemini generation failed: {'; '.join(errors)}")
+        raise RuntimeError("Gemini returned an empty response.")
 
     def describe_scene_from_image(
         self,

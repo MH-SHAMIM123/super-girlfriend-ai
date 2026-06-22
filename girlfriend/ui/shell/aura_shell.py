@@ -134,7 +134,8 @@ class AuraShell(FramelessMainWindow):
         )
         self._bridge = EventUiBridge(self)
         self._wire_event_bus()
-        self._bootstrap.start_background_services()
+        QTimer.singleShot(2500, self._bootstrap.start_background_services)
+        QTimer.singleShot(4000, self._check_llm_providers_once)
 
         self.set_title_bar_visible(True)
         self.set_content_margins(0, 0, 0, 0)
@@ -153,7 +154,7 @@ class AuraShell(FramelessMainWindow):
 
         self._runner = BackgroundTaskRunner(self)
         self._runner.signals.finished.connect(
-            self._on_pipeline_finished, Qt.ConnectionType.QueuedConnection
+            self._on_background_finished, Qt.ConnectionType.QueuedConnection
         )
         self._runner.signals.failed.connect(
             self._on_pipeline_failed, Qt.ConnectionType.QueuedConnection
@@ -174,7 +175,7 @@ class AuraShell(FramelessMainWindow):
 
         voice_on = self._config.get_bool("voice_enabled", True)
         if voice_on:
-            self._bootstrap.start_voice()
+            QTimer.singleShot(2000, self._deferred_voice_start)
         if self._command_deck:
             self._command_deck.set_voice_active(voice_on)
 
@@ -302,9 +303,9 @@ class AuraShell(FramelessMainWindow):
             if issues:
                 logger.warning("AURA layout: %s", "; ".join(issues))
 
-    def _hero_feedback(self, text: str) -> None:
+    def _hero_feedback(self, text: str, *, local_voice: bool = False) -> None:
         if self._hero:
-            self._hero.set_response(text)
+            self._hero.set_response(text, local_voice=local_voice)
 
     def _command_prefill(self, text: str) -> None:
         if self._command_deck:
@@ -522,48 +523,116 @@ class AuraShell(FramelessMainWindow):
     def _wire_event_bus(self) -> None:
         bus = self._bootstrap.event_bus
 
-        def _assistant(ev: AssistantResponseGenerated) -> None:
-            self._bridge.assistant_response.emit(ev)
-            meta = ev.router_metadata or {}
-            latency = meta.get("latency_ms")
-            if latency is not None:
-                self._bootstrap.telemetry_store.set_api_latency_ms(float(latency))
-            reply = (ev.response_text or "").strip()
-            if reply:
-                short = reply if len(reply) < 120 else reply[:117] + "…"
-                self._hero_feedback(short)
-            if self._thoughts:
-                self._thoughts.set_thought("Response delivered to Shamim.")
-
-        def _telemetry(ev: TelemetryUpdated) -> None:
-            self._bridge.telemetry_updated.emit(ev)
-
-        def _health(ev: SystemHealthAlert) -> None:
-            self._bridge.health_alert.emit(ev)
-            if self._top_bar:
-                self._top_bar.set_secure(ev.severity not in ("error", "critical"), ev.message)
-            if self._health:
-                self._health.set_alert(ev.message)
-
-        def _notify(ev: object) -> None:
-            if self._top_bar:
-                self._top_bar.increment_notifications()
+        self._bridge.assistant_response.connect(
+            self._on_assistant_response, Qt.ConnectionType.QueuedConnection
+        )
+        self._bridge.health_alert.connect(
+            self._on_health_alert, Qt.ConnectionType.QueuedConnection
+        )
+        self._bridge.telemetry_updated.connect(
+            self._on_telemetry_updated, Qt.ConnectionType.QueuedConnection
+        )
 
         bus.subscribe(EmotionChanged, lambda ev: self._bridge.emotion_changed.emit(ev.new_emotion))
-        bus.subscribe(AssistantResponseGenerated, _assistant)
-        bus.subscribe(TelemetryUpdated, _telemetry)
-        bus.subscribe(SystemHealthAlert, _health)
+        bus.subscribe(AssistantResponseGenerated, lambda ev: self._bridge.assistant_response.emit(ev))
+        bus.subscribe(TelemetryUpdated, lambda ev: self._bridge.telemetry_updated.emit(ev))
+        bus.subscribe(SystemHealthAlert, lambda ev: self._bridge.health_alert.emit(ev))
         bus.subscribe(CommandExecuted, lambda ev: self._bridge.command_executed.emit(ev))
         bus.subscribe(PipelineTraceRecorded, lambda ev: self._bridge.pipeline_trace.emit(ev))
         bus.subscribe(ModuleStateChanged, lambda ev: self._bridge.module_state_changed.emit(ev))
         bus.subscribe(OrchestrationModeChanged, lambda ev: self._bridge.mode_changed.emit(ev.mode))
-        bus.subscribe(MessageReceived, _notify)
-        bus.subscribe(AssistantResponseGenerated, _notify)
-        bus.subscribe(CommandExecuted, _notify)
+        bus.subscribe(MessageReceived, lambda ev: self._bridge.event_logged.emit(ev))
+        bus.subscribe(AssistantResponseGenerated, lambda _ev: self._bridge.event_logged.emit(_ev))
+        bus.subscribe(CommandExecuted, lambda _ev: self._bridge.event_logged.emit(_ev))
+        self._bridge.event_logged.connect(self._on_notify, Qt.ConnectionType.QueuedConnection)
         bus.subscribe(
             MessageReceived,
             lambda ev: logger.debug("message_received chars=%d", len(ev.content or "")),
         )
+
+    def _on_assistant_response(self, ev: AssistantResponseGenerated) -> None:
+        meta = ev.router_metadata or {}
+        latency = meta.get("latency_ms")
+        if latency is not None:
+            self._bootstrap.telemetry_store.set_api_latency_ms(float(latency))
+        reply = (ev.response_text or "").strip()
+        provider = (ev.router_provider or ev.source or "").strip()
+        local_voice = provider == "offline_responder"
+        if reply:
+            display = reply if len(reply) <= 480 else reply[:477] + "…"
+            self._hero_feedback(display, local_voice=local_voice)
+        if self._memory_panel:
+            self._memory_panel.refresh()
+        if self._thoughts:
+            summary = (meta.get("provider_summary") or "").strip()
+            if local_voice:
+                detail = summary or "Using companion knowledge base."
+                self._thoughts.set_thought(f"💭 {detail}")
+            else:
+                self._thoughts.set_thought(f"Response delivered via {provider or 'LLM'}.")
+        if self._top_bar:
+            self._top_bar.set_provider_status(provider)
+
+    def _on_health_alert(self, ev: SystemHealthAlert) -> None:
+        if self._top_bar:
+            self._top_bar.set_secure(ev.severity not in ("error", "critical"), ev.message)
+        if self._health:
+            self._health.set_alert(ev.message)
+
+    def _deferred_voice_start(self) -> None:
+        try:
+            self._bootstrap.start_voice()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Deferred voice start failed: %s", exc)
+
+    def _check_llm_providers_once(self) -> None:
+        try:
+            router = self._bootstrap.orchestrator.router
+            probes = router.probe_providers(deep=False)
+            any_ok = any(bool(v.get("ok")) for v in probes.values() if isinstance(v, dict))
+            if any_ok:
+                if self._top_bar:
+                    self._top_bar.set_secure(True)
+                return
+            configured = any(
+                bool(v.get("configured"))
+                for v in probes.values()
+                if isinstance(v, dict)
+            )
+            if self._top_bar:
+                if configured:
+                    self._top_bar.set_secure(
+                        False,
+                        "Cloud quota/limit — add GROQ_API_KEY or start Ollama",
+                    )
+                else:
+                    self._top_bar.set_secure(
+                        False,
+                        "Add GROQ_API_KEY (free) or install Ollama",
+                    )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Provider check skipped: %s", exc)
+
+    def _on_background_finished(self, payload: object) -> None:
+        if isinstance(payload, dict) and payload.get("kind") == "diagnostics":
+            report = payload.get("report") or {}
+            text = "\n".join(f"{k}: {v}" for k, v in report.items())
+            QMessageBox.information(self, "Diagnostics", text[:8000])
+            return
+        self._on_pipeline_finished(payload)
+
+    def _on_telemetry_updated(self, ev: TelemetryUpdated) -> None:
+        snap = ev.snapshot
+        if self._metrics:
+            self._metrics.apply_telemetry(snap)
+        if self._health:
+            self._health.apply_telemetry(snap.cpu_pct, snap.memory_util_pct)
+        if self._top_bar and snap.active_provider:
+            self._top_bar.set_provider_status(snap.active_provider)
+
+    def _on_notify(self, _ev: object) -> None:
+        if self._top_bar:
+            self._top_bar.increment_notifications()
 
     def _wire_menu(self) -> None:
         bar = self.menuBar()
@@ -575,9 +644,7 @@ class AuraShell(FramelessMainWindow):
         diag.triggered.connect(self._show_diagnostics)
 
     def _show_diagnostics(self) -> None:
-        report = self._bootstrap.diagnostics()
-        text = "\n".join(f"{k}: {v}" for k, v in report.items())
-        QMessageBox.information(self, "Diagnostics", text[:8000])
+        self._runner.run(lambda: {"kind": "diagnostics", "report": self._bootstrap.diagnostics()})
 
     def _notify_breakpoint(self, bp: Breakpoint) -> None:
         for mod in self._bootstrap.module_registry.dashboard_modules().values():
@@ -585,6 +652,7 @@ class AuraShell(FramelessMainWindow):
 
     def _enqueue_message(self, text: str) -> None:
         if self._hero:
+            self._hero.set_processing("Thinking…")
             self._hero.set_speaking(True)
         if self._thoughts:
             self._thoughts.set_thought(f"Processing: {text[:80]}…")

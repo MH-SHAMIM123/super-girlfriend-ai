@@ -28,11 +28,37 @@ def classify_user_message(text: str) -> str:
         return EMOTION_NEUTRAL
     if any(k in t for k in ("i love you", "love you so much", "you mean everything")):
         return EMOTION_LOVING
+    if any(
+        k in t
+        for k in (
+            "valo bashi",
+            "bhalobashi",
+            "bhalobasi",
+            "tomake bhal",
+            "tumi amk chere",
+            "chere cole",
+        )
+    ):
+        return EMOTION_LOVING
     if any(k in t for k in ("beautiful", "gorgeous", "pretty", "cute", "hot")):
         return EMOTION_BLUSHING
     if any(k in t for k in ("hug", "hold me", "cuddle")):
         return EMOTION_HAPPY
-    if any(k in t for k in ("sad", "cry", "depressed", "hurt me", "angry at you")):
+    if any(
+        k in t
+        for k in (
+            "sad",
+            "cry",
+            "depressed",
+            "hurt me",
+            "angry at you",
+            "voi",
+            "bhoi",
+            "scared",
+            "chere cole",
+            "chere geco",
+        )
+    ):
         return EMOTION_SAD
     if any(k in t for k in ("joke", "funny", "make me laugh")):
         return EMOTION_PLAYFUL

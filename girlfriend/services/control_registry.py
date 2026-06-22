@@ -14,7 +14,7 @@ class ControlRegistry:
     and per-provider API gates.
     """
 
-    _PROVIDERS = ("ollama", "gemini", "openai", "claude")
+    _PROVIDERS = ("ollama", "groq", "gemini", "openai", "claude")
 
     def __init__(self) -> None:
         self._lock = threading.RLock()

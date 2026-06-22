@@ -38,6 +38,54 @@ from girlfriend.services.telemetry_store import TelemetryStore
 
 logger = logging.getLogger(__name__)
 
+_CONTEXT_TURNS = 6
+_CONTEXT_LINE_MAX = 180
+_LLM_MAX_TOKENS = 512
+
+
+def _clip_line(text: str, limit: int = _CONTEXT_LINE_MAX) -> str:
+    clean = (text or "").strip().replace("\n", " ")
+    if len(clean) <= limit:
+        return clean
+    return clean[: limit - 1] + "…"
+
+
+def _build_memory_context(memory: MemorySystem, current_user: str) -> tuple[str, str]:
+    """Return (system_facts_block, enriched_user_prompt_suffix)."""
+    facts = memory.list_facts(limit=12)
+    fact_lines = [f"- {f['key']}: {f['value']}" for f in facts if f.get("value")]
+    facts_block = ""
+    if fact_lines:
+        facts_block = "Known facts about Shamim:\n" + "\n".join(fact_lines)
+
+    prof = memory.get_primary_profile()
+    if prof:
+        extras: list[str] = []
+        if prof.relationship_status:
+            extras.append(f"relationship: {prof.relationship_status}")
+        if prof.favorite_color:
+            extras.append(f"favorite color: {prof.favorite_color}")
+        if extras:
+            facts_block += ("\n\n" if facts_block else "") + "Profile:\n" + "\n".join(
+                f"- {line}" for line in extras
+            )
+
+    recent = memory.recent_conversations(limit=_CONTEXT_TURNS)
+    context_lines: list[str] = []
+    for turn in recent:
+        user_msg = _clip_line(turn.get("user_message") or "")
+        ai_msg = _clip_line(turn.get("ai_response") or "")
+        if user_msg and user_msg != current_user:
+            context_lines.append(f"User: {user_msg}")
+        if ai_msg:
+            context_lines.append(f"You: {ai_msg}")
+
+    context_block = "\n".join(context_lines)
+    enriched = current_user
+    if context_block:
+        enriched = f"Recent conversation:\n{context_block}\n\nUser: {current_user}"
+    return facts_block, enriched
+
 
 class OrchestrationRequest(BaseModel):
     """Inbound user text for one orchestration turn."""
@@ -183,7 +231,7 @@ class OrchestrationService:
                 self._speak_safe(resp.reply)
                 self._publish_outcome(resp)
                 return resp
-            return self._process_core(stripped)
+        return self._process_core(stripped)
 
     def _set_stage(self, stage: str) -> None:
         if self._control is not None:
@@ -192,6 +240,18 @@ class OrchestrationService:
     def _publish_trace(self, stages: tuple[PipelineStage, ...], turn_id: str) -> None:
         if self._event_bus:
             self._event_bus.publish(PipelineTraceRecorded(stages=stages, turn_id=turn_id))
+
+    def _finish_turn(
+        self,
+        resp: OrchestrationResponse,
+        stages: list[PipelineStage],
+        turn_id: str,
+    ) -> OrchestrationResponse:
+        """Publish trace first, then outcome so UI thoughts keep the final reply."""
+        self._set_stage("idle")
+        self._publish_trace(tuple(stages), turn_id)
+        self._publish_outcome(resp)
+        return resp
 
     def _process_core(self, stripped: str) -> OrchestrationResponse:
         turn_id = TelemetryStore.new_turn_id()
@@ -218,10 +278,7 @@ class OrchestrationService:
                 source="feedback",
                 handled_by_command=True,
             )
-            self._publish_outcome(resp)
-            self._set_stage("idle")
-            self._publish_trace(tuple(stages), turn_id)
-            return resp
+            return self._finish_turn(resp, stages, turn_id)
         stages.append(PipelineStage("self_learner", "skip", ""))
 
         if self._plugins is not None:
@@ -241,10 +298,7 @@ class OrchestrationService:
                     source=f"plugin:{module}",
                     handled_by_command=True,
                 )
-                self._publish_outcome(resp)
-                self._set_stage("idle")
-                self._publish_trace(tuple(stages), turn_id)
-                return resp
+                return self._finish_turn(resp, stages, turn_id)
         stages.append(PipelineStage("plugins", "skip", ""))
 
         speak_fn = self._speak_channel()
@@ -263,10 +317,7 @@ class OrchestrationService:
                 source=cmd.source,
                 handled_by_command=True,
             )
-            self._publish_outcome(resp)
-            self._set_stage("idle")
-            self._publish_trace(tuple(stages), turn_id)
-            return resp
+            return self._finish_turn(resp, stages, turn_id)
         stages.append(PipelineStage("commands", "skip", ""))
 
         if self._control is not None and not self._control.llm_allowed():
@@ -279,10 +330,7 @@ class OrchestrationService:
                 source="manual_mode",
                 handled_by_command=False,
             )
-            self._publish_outcome(resp)
-            self._set_stage("idle")
-            self._publish_trace(tuple(stages), turn_id)
-            return resp
+            return self._finish_turn(resp, stages, turn_id)
 
         tone_hint = self._learner.tone_hint_for_prompt()
         system_prompt = AURA_SYSTEM_PROMPT.strip()
@@ -291,15 +339,11 @@ class OrchestrationService:
         if tone_hint:
             system_prompt += f"\n- Tone hint: {tone_hint}"
 
-        recent = self._memory.recent_conversations(limit=10)
-        context_lines = []
-        for turn in recent:
-            context_lines.append(f"User: {turn['user_message']}")
-            context_lines.append(f"You: {turn['ai_response']}")
-        context_block = "\n".join(context_lines)
-        enriched_prompt = stripped
-        if context_block:
-            enriched_prompt = f"Recent conversation:\n{context_block}\n\nUser: {stripped}"
+        facts_block, enriched_prompt = _build_memory_context(self._memory, stripped)
+        if facts_block:
+            system_prompt += f"\n\n{facts_block}"
+
+        fact_lines = [f"{f['key']}: {f['value']}" for f in self._memory.list_facts(limit=12)]
 
         emotion = girlfriend_emotions.classify_user_message(stripped)
         self._notify_emotion(emotion)
@@ -313,28 +357,26 @@ class OrchestrationService:
                 enriched_prompt,
                 system=system_prompt,
                 temperature=0.72 if emotion == girlfriend_emotions.EMOTION_LOVING else 0.7,
-                max_tokens=900,
+                max_tokens=_LLM_MAX_TOKENS,
+                memory_facts=fact_lines,
             )
         except Exception as exc:  # noqa: BLE001
             logger.exception("Model routing failed: %s", exc)
             stages.append(PipelineStage("llm", "failure", str(exc)))
-            fallback = (
-                "I hit a snag talking to the cloud models. "
-                "Double-check your API keys or start Ollama, then try again."
-            )
+            from girlfriend.ai_models.local_offline_responder import offline_reply
+
+            fallback = offline_reply(stripped, user_name=user_name, memory_facts=fact_lines)
             self._memory.add_conversation(stripped, fallback, girlfriend_emotions.EMOTION_SAD)
             self._learner.record_exchange(stripped, fallback)
             self._speak_safe(fallback)
             resp = OrchestrationResponse(
                 reply=fallback,
                 emotion=girlfriend_emotions.EMOTION_SAD,
-                source="llm_error",
+                source="offline",
                 handled_by_command=False,
+                router_provider="offline_responder",
             )
-            self._publish_outcome(resp)
-            self._set_stage("idle")
-            self._publish_trace(tuple(stages), turn_id)
-            return resp
+            return self._finish_turn(resp, stages, turn_id)
 
         latency_ms = (_time.perf_counter() - t0) * 1000.0
         if self._control is not None:
@@ -342,7 +384,9 @@ class OrchestrationService:
 
         reply = (routed.text or "").strip()
         if not reply:
-            reply = "I did not get any text back from the model. Try again or check your API keys."
+            from girlfriend.ai_models.local_offline_responder import offline_reply
+
+            reply = offline_reply(stripped, user_name=user_name, memory_facts=fact_lines)
         stages.append(PipelineStage("llm", "success", routed.provider))
         logger.info(
             "LLM response via provider=%s emotion=%s chars=%d latency_ms=%.1f",
@@ -356,15 +400,13 @@ class OrchestrationService:
         self._memory.add_conversation(stripped, reply, emotion)
         self._learner.record_exchange(stripped, reply)
         self._speak_safe(reply)
+        source = "offline" if routed.provider == "offline_responder" else "llm"
         resp = OrchestrationResponse(
             reply=reply,
             emotion=emotion,
-            source="llm",
+            source=source,
             handled_by_command=False,
             router_provider=routed.provider,
             router_metadata=meta,
         )
-        self._publish_outcome(resp)
-        self._set_stage("idle")
-        self._publish_trace(tuple(stages), turn_id)
-        return resp
+        return self._finish_turn(resp, stages, turn_id)

@@ -6,17 +6,21 @@ selection and automatic degradation handled by ``FallbackHandler``.
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from girlfriend.ai_models.claude_bridge import ClaudeBridge
 from girlfriend.ai_models.fallback_handler import FallbackHandler
 from girlfriend.ai_models.gemini_bridge import GeminiBridge
+from girlfriend.ai_models.groq_bridge import GroqBridge
 from girlfriend.ai_models.local_llm_bridge import LocalLLMBridge
 from girlfriend.ai_models.openai_bridge import OpenAIBridge
 from girlfriend.core.security import SecurityManager
 
 logger = logging.getLogger(__name__)
+
+_LOCAL_STATUS_TTL_SEC = 45.0
 
 AURA_SYSTEM_PROMPT = (
     "You are AURA (Advanced Universal Response Assistant), "
@@ -99,13 +103,33 @@ class ModelRouter:
     """
 
     local: LocalLLMBridge = field(default_factory=LocalLLMBridge)
+    groq: GroqBridge = field(default_factory=GroqBridge)
     gemini: GeminiBridge = field(default_factory=GeminiBridge)
     openai: OpenAIBridge = field(default_factory=OpenAIBridge)
     claude: ClaudeBridge = field(default_factory=ClaudeBridge)
     _provider_gate: Optional[Callable[[str], bool]] = field(default=None, repr=False)
+    _local_cache_ts: float = field(default=0.0, repr=False)
+    _local_cache_report: dict[str, Any] = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
         _load_dotenv()
+
+    def _local_status(self, *, force: bool = False) -> dict[str, Any]:
+        now = time.monotonic()
+        if (
+            not force
+            and self._local_cache_report
+            and now - self._local_cache_ts < _LOCAL_STATUS_TTL_SEC
+        ):
+            return self._local_cache_report
+        report = self.local.health_check()
+        self._local_cache_ts = now
+        self._local_cache_report = report
+        return report
+
+    def invalidate_local_cache(self) -> None:
+        self._local_cache_ts = 0.0
+        self._local_cache_report = {}
 
     def set_provider_gate(self, gate: Optional[Callable[[str], bool]]) -> None:
         """Optional callback: return False to skip a provider (control surface gates)."""
@@ -118,16 +142,26 @@ class ModelRouter:
             return "ollama"
         return base
 
-    def probe_providers(self) -> dict[str, Any]:
+    def probe_providers(self, *, deep: bool = True) -> dict[str, Any]:
+        if deep:
+            return {
+                "local": self.local.health_check(),
+                "groq": self.groq.health_check(),
+                "gemini": self.gemini.health_check(),
+                "openai": self.openai.health_check(),
+                "claude": self.claude.health_check(),
+            }
+        local = self._local_status()
         return {
-            "local": self.local.health_check(),
-            "gemini": self.gemini.health_check(),
-            "openai": self.openai.health_check(),
-            "claude": self.claude.health_check(),
+            "local": local,
+            "groq": {"ok": False, "configured": self.groq.is_configured()},
+            "gemini": {"ok": False, "configured": self.gemini.is_configured()},
+            "openai": {"ok": False, "configured": self.openai.is_configured()},
+            "claude": {"ok": False, "configured": self.claude.is_configured()},
         }
 
     def _local_ready(self) -> bool:
-        report = self.local.health_check()
+        report = self._local_status()
         return bool(report.get("ok")) and bool(report.get("model_available"))
 
     def _ordered_generators(
@@ -141,6 +175,9 @@ class ModelRouter:
 
         if self._local_ready():
             chain.append(("ollama", self.local.generate))
+
+        if self.groq.is_configured():
+            chain.append(("groq", self.groq.generate))
 
         if self.gemini.is_configured():
             chain.append(("gemini", self.gemini.generate))
@@ -187,18 +224,23 @@ class ModelRouter:
         system: Optional[str] = None,
         temperature: float = 0.65,
         max_tokens: int = 1024,
+        memory_facts: Optional[list[str]] = None,
     ) -> RouterResult:
         user_prompt = prompt.strip()
         if not user_prompt:
             raise ValueError("Prompt must not be empty.")
 
         chain = self._ordered_generators(user_prompt)
+        default_user = SecurityManager.get_env("DEFAULT_USER_NAME", default="Shamim") or "Shamim"
+        local_report = self._local_status()
         handler = FallbackHandler(chain)
         text, attempts = handler.generate(
             user_prompt,
             system=system,
             temperature=temperature,
             max_tokens=max_tokens,
+            user_name=default_user,
+            memory_facts=memory_facts,
         )
 
         provider = "unknown"
@@ -207,16 +249,19 @@ class ModelRouter:
                 provider = attempt.provider
                 break
 
-        default_user = SecurityManager.get_env("DEFAULT_USER_NAME", default="Shamim") or "Shamim"
+        from girlfriend.ai_models.local_offline_responder import summarize_provider_failures
+
         meta = {
             "attempts": [a.__dict__ for a in attempts],
+            "provider_summary": summarize_provider_failures(attempts),
             "policy": {
                 "complex": _is_complex_prompt(user_prompt),
                 "romantic": _is_romantic_prompt(user_prompt),
                 "default_user": default_user,
             },
             "providers": {
-                "local_ready": self._local_ready(),
+                "local_ready": bool(local_report.get("ok")) and bool(local_report.get("model_available")),
+                "groq_configured": self.groq.is_configured(),
                 "gemini_configured": self.gemini.is_configured(),
                 "openai_configured": self.openai.is_configured(),
                 "claude_configured": self.claude.is_configured(),

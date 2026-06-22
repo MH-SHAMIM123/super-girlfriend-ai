@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import (
 from girlfriend.services.events import CommandExecuted, PipelineTraceRecorded
 from girlfriend.ui.shell.aura.helpers import format_pipeline_thought, relative_time
 from girlfriend.ui.shell.aura.visual_fx import apply_cyan_glow, apply_heading_glow, body_font, heading_font, paint_glass_panel
-from girlfriend.ui.shell.aura.widgets.row_widgets import MemoryRowWidget, MissionRowWidget, PanelHeaderWidget
+from girlfriend.ui.shell.aura.widgets.row_widgets import ChatTurnWidget, MissionRowWidget, PanelHeaderWidget
 from girlfriend.ui.shell.holographic.components import NeonSpeechWaveformWidget
 from girlfriend.ui.shell.holographic.premium_widgets import EnhancedWireframeGlobe
 from girlfriend.ui.themes.aura_tokens import AURA
@@ -133,6 +133,11 @@ class AuraTopBar(QWidget):
         self._secure = QLabel("🛡 System Secure", self)
         self._secure.setObjectName("AuraSecurePill")
         layout.addWidget(self._secure)
+        self._provider = QLabel("● Companion", self)
+        self._provider.setObjectName("AuraProviderPill")
+        self._provider.setFont(_font(9))
+        self._provider.setStyleSheet(f"color: {AURA.primary}; background: transparent;")
+        layout.addWidget(self._provider)
         layout.addStretch(2)
 
         clock_col = QVBoxLayout()
@@ -200,6 +205,30 @@ class AuraTopBar(QWidget):
             self._secure.setText("🛡 System Secure")
         else:
             self._secure.setText(f"⚠ {detail or 'Alert'}")
+
+    def set_provider_status(self, provider: str) -> None:
+        label = (provider or "").strip().lower()
+        if not label or label in {"offline_responder", "unknown"}:
+            self._provider.setText("● Local voice")
+            self._provider.setStyleSheet(f"color: {AURA.secondary}; background: transparent;")
+        elif label.startswith("ollama"):
+            self._provider.setText("● Ollama")
+            self._provider.setStyleSheet(f"color: {AURA.action_cleanup}; background: transparent;")
+        elif label.startswith("groq"):
+            self._provider.setText("● Groq")
+            self._provider.setStyleSheet(f"color: {AURA.metric_cpu}; background: transparent;")
+        elif label.startswith("gemini"):
+            self._provider.setText("● Gemini")
+            self._provider.setStyleSheet(f"color: {AURA.primary}; background: transparent;")
+        elif label.startswith("openai"):
+            self._provider.setText("● OpenAI")
+            self._provider.setStyleSheet(f"color: {AURA.metric_gpu}; background: transparent;")
+        elif label.startswith("claude"):
+            self._provider.setText("● Claude")
+            self._provider.setStyleSheet(f"color: {AURA.metric_ram}; background: transparent;")
+        else:
+            self._provider.setText(f"● {label.title()}")
+            self._provider.setStyleSheet(f"color: {AURA.primary}; background: transparent;")
 
 
 class _NavItemButton(QPushButton):
@@ -508,14 +537,14 @@ class MemoryCorePanel(QWidget):
         self._scroll.setWidget(self._host)
         layout.addWidget(self._scroll, 1)
         self._header.connect_view_all(self._view_all)
-        self._timer = QTimer(self)
-        self._timer.timeout.connect(self._refresh)
-        self._timer.start(5000)
         self._refresh()
 
     def _view_all(self) -> None:
         from girlfriend.ui.shell.aura.dialogs.memory_view_all import MemoryViewAllDialog
         MemoryViewAllDialog(self._bootstrap, self).exec()
+
+    def refresh(self) -> None:
+        self._refresh()
 
     def _refresh(self) -> None:
         while self._rows.count():
@@ -524,11 +553,26 @@ class MemoryCorePanel(QWidget):
                 item.widget().deleteLater()
         mem = self._bootstrap.orchestrator.memory
         colors = [AURA.secondary, AURA.primary, AURA.metric_gpu, AURA.metric_cpu]
-        for i, row in enumerate(reversed(mem.recent_conversations(limit=5))):
-            msg = (row.get("user_message") or "Conversation")[:80]
-            self._rows.addWidget(
-                MemoryRowWidget(msg, relative_time(row.get("timestamp")), colors[i % 4])
-            )
+        turns = mem.recent_conversations(limit=4)
+        if not turns:
+            empty = QLabel("No conversations yet — say hi to AURA!", self._host)
+            empty.setFont(_font(9))
+            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            empty.setStyleSheet(f"color: {AURA.text_muted}; padding: 12px;")
+            self._rows.addWidget(empty)
+        else:
+            for i, row in enumerate(reversed(turns[-4:])):
+                user_msg = (row.get("user_message") or "").strip()
+                ai_msg = (row.get("ai_response") or "").strip()
+                self._rows.addWidget(
+                    ChatTurnWidget(
+                        user_msg,
+                        ai_msg,
+                        relative_time(row.get("timestamp")),
+                        user_color=colors[i % 4],
+                        aura_color=AURA.primary,
+                    )
+                )
         self._rows.addStretch()
 
     def flash(self) -> None:
@@ -618,7 +662,6 @@ class AiThoughtsPanel(QWidget):
 
     def subscribe(self, bridge: "EventUiBridge") -> None:
         bridge.pipeline_trace.connect(self._on_trace)
-        bridge.assistant_response.connect(lambda _ev: self.set_thought("Response delivered to Shamim."))
 
     def _on_trace(self, ev: object) -> None:
         if isinstance(ev, PipelineTraceRecorded):

@@ -56,7 +56,7 @@ class LocalLLMBridge:
         url = urljoin(self.base_url, "api/tags")
         try:
             httpx = _require_httpx()
-            with httpx.Client(timeout=5.0) as client:
+            with httpx.Client(timeout=1.5) as client:
                 resp = client.get(url)
                 resp.raise_for_status()
                 data = resp.json()
