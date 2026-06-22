@@ -14,6 +14,7 @@ from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtWidgets import (
     QDialog,
     QFileDialog,
+    QGraphicsItem,
     QGraphicsProxyWidget,
     QGraphicsView,
     QMessageBox,
@@ -57,7 +58,6 @@ from girlfriend.ui.shell.aura.layout_spec import (
     Z_COMMAND_DECK,
     Z_HUD,
     build_layout,
-    compute_compression,
     iter_layout_regions,
     validate_layout,
 )
@@ -70,6 +70,7 @@ from girlfriend.ui.shell.aura.scene import AuraScene
 from girlfriend.ui.shell.frameless_window import FramelessMainWindow
 from girlfriend.ui.shell.holographic.components import ModuleRegistryDialog
 from girlfriend.ui.shell.holographic_shell import _ScaledGraphicsView, clamp_window_size_to_screen
+from girlfriend.ui.themes.aura_tokens import AURA
 from girlfriend.ui.themes.theme_provider import ThemeProvider, normalize_theme
 from girlfriend.utils.background_tasks import BackgroundTaskRunner
 from girlfriend.utils.config_manager import ConfigManager
@@ -122,6 +123,7 @@ class AuraShell(FramelessMainWindow):
         if win_h > 0 and abs((win_w / win_h) - (DESIGN_W / DESIGN_H)) > 0.05:
             win_h = int(win_w * DESIGN_H / DESIGN_W)
         win_w, win_h = clamp_window_size_to_screen(win_w, win_h)
+        self.setMinimumSize(1280, 720)
         self.resize(win_w, win_h)
 
         self._relay = _TtsRelay()
@@ -137,9 +139,7 @@ class AuraShell(FramelessMainWindow):
         self.set_title_bar_visible(True)
         self.set_content_margins(0, 0, 0, 0)
         self.menuBar().hide()
-        self._title_label.setStyleSheet(
-            "color: #00D2FF; letter-spacing: 2px; font-weight: bold; background: transparent;"
-        )
+        self._title_label.hide()
 
         self.scene = AuraScene(self)
         self.view = _ScaledGraphicsView(self.scene, self)
@@ -163,7 +163,6 @@ class AuraShell(FramelessMainWindow):
         self._config.set("theme", theme_id)
         self._theme = ThemeProvider(theme_id)
         self._theme.apply()
-        self._theme.apply_to_widget(self)
         self._theme.apply_to_widget(self.view)
 
         self._waveform_timer = QTimer(self)
@@ -181,6 +180,26 @@ class AuraShell(FramelessMainWindow):
 
         QTimer.singleShot(0, self._sync_layout_and_view)
 
+    @staticmethod
+    def _lock_widget_to_rect(widget: QWidget, rect) -> None:
+        w, h = max(1, int(rect.w)), max(1, int(rect.h))
+        widget.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        widget.setMinimumSize(w, h)
+        widget.setMaximumSize(w, h)
+        widget.resize(w, h)
+        widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+
+    @staticmethod
+    def _lock_proxy_to_rect(proxy: QGraphicsProxyWidget, rect) -> None:
+        AuraShell._lock_widget_to_rect(proxy.widget(), rect) if proxy.widget() else None
+        proxy.setPos(rect.x, rect.y)
+        proxy.resize(max(1, int(rect.w)), max(1, int(rect.h)))
+
+    @staticmethod
+    def _configure_proxy(proxy: QGraphicsProxyWidget) -> None:
+        proxy.setFlag(QGraphicsItem.GraphicsItemFlag.ItemClipsToShape, True)
+        proxy.setFlag(QGraphicsItem.GraphicsItemFlag.ItemClipsChildrenToShape, True)
+
     def _place_widget(
         self,
         widget: QWidget,
@@ -191,10 +210,11 @@ class AuraShell(FramelessMainWindow):
     ) -> QGraphicsProxyWidget:
         widget.setVisible(True)
         widget.show()
-        widget.resize(max(1, int(rect.w)), max(1, int(rect.h)))
-        widget.setMinimumSize(max(1, int(rect.w)), max(1, int(rect.h)))
+        self._lock_widget_to_rect(widget, rect)
         proxy = self.scene.addWidget(widget)
+        self._configure_proxy(proxy)
         proxy.setPos(rect.x, rect.y)
+        proxy.resize(max(1, int(rect.w)), max(1, int(rect.h)))
         proxy.setZValue(z)
         proxy.setVisible(True)
         proxy.setOpacity(1.0)
@@ -232,41 +252,41 @@ class AuraShell(FramelessMainWindow):
         )
         self._hero.pill_clicked.connect(self._command_prefill)
         self._hero.action_requested.connect(self._on_quick_action)
-        hero_panel = AuraPanel("", border_color="#00D2FF")
+        hero_panel = AuraPanel("", border_color=AURA.primary)
         hero_panel.set_body_widget(self._hero)
         self._place_panel(hero_panel, spec.hero, slot="hero")
 
         self._metrics = AuraMetricsColumn()
-        metrics_panel = AuraPanel("", border_color="#BD00FF")
+        metrics_panel = AuraPanel("", border_color=AURA.secondary)
         metrics_panel.set_body_widget(self._metrics)
         self._place_panel(metrics_panel, spec.metrics_column, slot="metrics_column")
 
         self._memory_panel = MemoryCorePanel(self._bootstrap)
-        mem_wrap = AuraPanel("", border_color="#BD00FF")
+        mem_wrap = AuraPanel("", border_color=AURA.secondary)
         mem_wrap.set_body_widget(self._memory_panel)
         self._place_panel(mem_wrap, spec.bottom_memory, slot="bottom_memory")
 
         self._mission_log = MissionLogPanel()
         self._mission_log.subscribe(self._bridge)
-        mission_wrap = AuraPanel("", border_color="#00D2FF")
+        mission_wrap = AuraPanel("", border_color=AURA.primary)
         mission_wrap.set_body_widget(self._mission_log)
         self._place_panel(mission_wrap, spec.bottom_mission, slot="bottom_mission")
 
         self._thoughts = AiThoughtsPanel()
         self._thoughts.subscribe(self._bridge)
-        thoughts_wrap = AuraPanel("", border_color="#BD00FF")
+        thoughts_wrap = AuraPanel("", border_color=AURA.secondary)
         thoughts_wrap.set_body_widget(self._thoughts)
         self._place_panel(thoughts_wrap, spec.bottom_thoughts, slot="bottom_thoughts")
 
         self._health = SystemHealthDonutWidget()
-        health_panel = AuraPanel("System Health", border_color="#00FF85")
+        health_panel = AuraPanel("", border_color=AURA.secondary)
         health_panel.set_body_widget(self._health)
         self._place_panel(health_panel, spec.bottom_health, slot="bottom_health")
 
         self._command_deck = AuraCommandDeck()
         self._command_deck.send_requested.connect(self._enqueue_message)
         self._command_deck.voice_toggled.connect(self._on_voice_toggled)
-        deck_panel = AuraPanel("", border_color="#00D2FF")
+        deck_panel = AuraPanel("", border_color=AURA.primary)
         deck_panel.set_body_widget(self._command_deck)
         self._place_panel(deck_panel, spec.command_deck, z=Z_COMMAND_DECK, slot="command_deck")
 
@@ -469,10 +489,8 @@ class AuraShell(FramelessMainWindow):
             self._command_deck.set_level(level)
 
     def _sync_layout_and_view(self) -> None:
-        vw = max(1, self.view.viewport().width())
-        vh = max(1, self.view.viewport().height())
-        comp = compute_compression(vw, vh)
-        spec = build_layout(DESIGN_W, DESIGN_H, compression=comp)
+        # Fixed 1920×1080 scene; the view scales via fitInView — never compress slots from viewport size.
+        spec = build_layout(DESIGN_W, DESIGN_H, compression=1.0)
         self._layout = spec
         for name, rect in iter_layout_regions(spec):
             self._apply_rect_to_proxy(name, rect)
@@ -490,13 +508,7 @@ class AuraShell(FramelessMainWindow):
         proxy = self._slot_proxies.get(slot)
         if proxy is None:
             return
-        proxy.setPos(rect.x, rect.y)
-        w, h = max(1, int(rect.w)), max(1, int(rect.h))
-        widget = proxy.widget()
-        if widget:
-            widget.resize(w, h)
-            widget.setMinimumSize(w, h)
-            widget.setMaximumSize(w, h)
+        self._lock_proxy_to_rect(proxy, rect)
 
     def _fit_scene_to_view(self) -> None:
         self.scene.setSceneRect(_DESIGN_RECT)

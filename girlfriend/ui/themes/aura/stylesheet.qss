@@ -1,9 +1,15 @@
-/* AURA OS Intelligence System — premium dashboard chrome */
+/* AURA OS Intelligence System — reference cyberpunk glass theme */
 
-QMainWindow, QWidget {
-  background-color: #05070A;
-  color: #E8EAEF;
-  font-family: "Inter", "Segoe UI", sans-serif;
+QMainWindow {
+  background-color: #0a0f1f;
+  color: #e0e0e0;
+  font-family: "Poppins", "Segoe UI", sans-serif;
+}
+
+QWidget {
+  background: transparent;
+  color: #e0e0e0;
+  font-family: "Poppins", "Segoe UI", sans-serif;
 }
 
 QGraphicsView {
@@ -12,122 +18,128 @@ QGraphicsView {
 }
 
 QWidget#AuraPanel {
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(0, 242, 255, 0.20);
-  border-radius: 14px;
+  background: transparent;
+  border: none;
 }
 
 QLabel#PanelTitle {
-  color: #E8EAEF;
-  font-family: "Inter";
+  color: #e0e0e0;
+  font-family: "Orbitron", "Segoe UI", sans-serif;
   font-weight: bold;
-  letter-spacing: 0.5px;
+  letter-spacing: 1px;
 }
 
 QLabel#AuraSecurePill {
-  background: rgba(0, 255, 133, 0.12);
-  color: #00FF85;
-  border: 1px solid rgba(0, 255, 133, 0.35);
+  background: rgba(0, 255, 255, 0.1);
+  color: #7ee8e8;
+  border: 1px solid rgba(0, 255, 255, 0.35);
   border-radius: 20px;
   padding: 4px 14px;
+  font-family: "Poppins", "Segoe UI", sans-serif;
   font-size: 11px;
   font-weight: 600;
 }
 
-QPushButton#AuraNavItem {
+QPushButton#AuraNavItem, QPushButton#AuraNavItemActive {
   background: transparent;
-  color: #8A94A8;
   border: none;
-  border-radius: 10px;
-  padding: 10px 14px;
   text-align: left;
-  font-size: 13px;
+  padding: 0;
 }
 
 QPushButton#AuraNavItem:hover {
-  background: rgba(0, 210, 255, 0.08);
-  color: #E8EAEF;
+  background: rgba(0, 255, 255, 0.12);
+  color: #e0e0e0;
+  border: 1px solid rgba(0, 255, 255, 0.25);
 }
 
 QPushButton#AuraNavItemActive {
-  background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-    stop:0 rgba(0, 210, 255, 0.22), stop:1 rgba(0, 210, 255, 0.06));
-  color: #00D2FF;
+  background: transparent;
   border: none;
   border-radius: 10px;
-  padding: 10px 14px;
+  padding: 0;
   text-align: left;
-  font-size: 13px;
-  font-weight: 600;
 }
 
 QPushButton#AuraQuickAction {
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(0, 242, 255, 0.18);
+  background: rgba(20, 20, 30, 0.45);
+  border: 1px solid rgba(0, 255, 255, 0.3);
   border-radius: 12px;
-  color: #E8EAEF;
+  color: #e0e0e0;
+  font-family: "Poppins", "Segoe UI", sans-serif;
   font-size: 11px;
   padding: 8px;
 }
 
 QPushButton#AuraQuickAction:hover {
-  background: rgba(0, 210, 255, 0.10);
-  border: 1px solid rgba(0, 242, 255, 0.35);
+  background: rgba(0, 255, 255, 0.14);
+  border: 1px solid rgba(0, 255, 255, 0.55);
 }
 
 QLineEdit#AuraCommandInput {
-  background: rgba(5, 7, 10, 0.85);
-  border: 1px solid rgba(0, 242, 255, 0.22);
+  background: rgba(10, 15, 31, 0.85);
+  border: 1px solid rgba(0, 255, 255, 0.35);
   border-radius: 24px;
-  color: #E8EAEF;
+  color: #e0e0e0;
+  font-family: "Poppins", "Segoe UI", sans-serif;
   padding: 10px 48px 10px 20px;
   font-size: 13px;
 }
 
 QLineEdit#AuraCommandInput:focus {
-  border: 1px solid rgba(0, 210, 255, 0.50);
+  border: 1px solid rgba(0, 255, 255, 0.65);
 }
 
 QPushButton#AuraPillButton {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(0, 242, 255, 0.25);
-  border-radius: 18px;
-  color: #E8EAEF;
-  padding: 8px 16px;
-  font-size: 12px;
+  background: rgba(20, 20, 30, 0.45);
+  border: 1px solid rgba(0, 163, 255, 0.4);
+  border-radius: 20px;
+  color: #e0e0e0;
+  font-family: "Poppins", "Segoe UI", sans-serif;
+  padding: 8px 18px;
+  font-size: 11px;
+  text-align: left;
 }
 
 QPushButton#AuraPillButton:hover {
-  background: rgba(0, 210, 255, 0.12);
+  background: rgba(0, 255, 255, 0.16);
+  border: 1px solid rgba(0, 255, 255, 0.55);
 }
 
 QPushButton#AuraUpgradeButton {
   background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-    stop:0 #FFD700, stop:1 #FF9500);
-  color: #05070A;
-  border: none;
+    stop:0 rgba(255, 215, 0, 0.85), stop:1 rgba(255, 149, 0, 0.85));
+  color: #0a0f1f;
+  border: 1px solid rgba(255, 200, 80, 0.45);
   border-radius: 10px;
+  font-family: "Orbitron", "Segoe UI", sans-serif;
   font-weight: bold;
-  padding: 10px;
+  font-size: 10px;
+  padding: 8px;
+}
+
+QFrame#AuraQuickAction {
+  background: transparent;
+  border: none;
 }
 
 QScrollBar:vertical {
-  background: rgba(10, 14, 24, 0.5);
+  background: rgba(10, 15, 31, 0.5);
   width: 6px;
   border: none;
 }
 
 QScrollBar::handle:vertical {
-  background: rgba(0, 210, 255, 0.35);
+  background: rgba(0, 255, 255, 0.45);
   border-radius: 3px;
   min-height: 20px;
 }
 
 QLabel#AuraMetricCard {
-  background: rgba(255, 255, 255, 0.03);
-  border-radius: 10px;
+  background: transparent;
+  border: none;
 }
 
 QLabel#MutedLabel {
-  color: #8A94A8;
+  color: #9aa8c4;
 }

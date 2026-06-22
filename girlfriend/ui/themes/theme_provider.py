@@ -90,7 +90,7 @@ class ThemeProvider:
             self._stylesheet = legacy.read_text(encoding="utf-8")
         elif is_holographic_theme(tid):
             self._stylesheet = ""
-        elif is_aura_theme(tid):
+        elif is_aura_theme(tid) and not path.is_file():
             self._stylesheet = ""
         elif tid != "cyberpunk_glass":
             fallback = _themes_dir() / "cyberpunk_glass" / "stylesheet.qss"

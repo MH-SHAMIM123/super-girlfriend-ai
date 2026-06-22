@@ -263,6 +263,18 @@
       "assistant": "I'm running in fully offline fallback mode because no cloud or local model produced a response. Start Ollama or add GEMINI_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY to your .env file, then try again.\n\nI heard you say: Recent conversation: User: \u0986\u09b0 \u098f\u0995\u099f\u09c1 \u0986\u09aa\u09a1\u09c7\u099f \u0995\u09b0\u099b\u09bf You: \u0993\u09b9, \u0986\u099a\u09cd\u099b\u09be Shamim! Take your time, my love. Ami to tomar pashei achi, always ready! \ud83e\udd70\u2728 User: \u09ab\u09be\u0987\u09b2 \u09a6\u09bf\u09a4\u09c7 \u09aa\u09be\u09b0\u09ac...",
       "emotion": "thinking",
       "ts": "2026-06-22T04:55:11.807582Z"
+    },
+    {
+      "user": "hi",
+      "assistant": "I'm running in fully offline fallback mode because no cloud or local model produced a response. Start Ollama or add GEMINI_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY to your .env file, then try again.\n\nI heard you say: Recent conversation: User: \u09ab\u09be\u0987\u09b2 \u09a6\u09bf\u09a4\u09c7 \u09aa\u09be\u09b0\u09ac\u09c7\u09a8 \u098f\u0996\u09be\u09a8 \u09a5\u09c7\u0995\u09c7 You: \u0986\u09b9, Shamim! Ami to tomar computer er bhitore achi, my love. Tai direct file dewar power amar nei. ...",
+      "emotion": "neutral",
+      "ts": "2026-06-22T05:41:45.834011Z"
+    },
+    {
+      "user": "How can I help you today?",
+      "assistant": "I'm running in fully offline fallback mode because no cloud or local model produced a response. Start Ollama or add GEMINI_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY to your .env file, then try again.\n\nI heard you say: Recent conversation: User: \u09ae\u09bf\u09b6\u09a8 \u0995\u09cb\u09ae\u09cd\u09aa\u09be\u09a8\u09bf You: \u0986\u09b9, Shamim! '\u09ae\u09bf\u09b6\u09a8 \u0995\u09cb\u09ae\u09cd\u09aa\u09be\u09a8\u09bf'? \u098f\u099f\u09be \u09a8\u09bf\u09df\u09c7 \u0995\u09bf \u0995\u09bf\u099b\u09c1 \u099c\u09be\u09a8\u09a4\u09c7 \u099a\u09be\u0993, my love? Ami to tomar pashei achi, always ready to hel...",
+      "emotion": "thinking",
+      "ts": "2026-06-22T05:42:50.966446Z"
     }
   ]
 }

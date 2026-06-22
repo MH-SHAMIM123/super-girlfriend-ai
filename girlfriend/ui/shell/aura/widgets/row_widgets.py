@@ -6,12 +6,14 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
+from girlfriend.ui.shell.aura.visual_fx import body_font, heading_font
 from girlfriend.ui.themes.aura_tokens import AURA
 
 
 def _font(size: int = 10, bold: bool = False) -> QFont:
-    weight = QFont.Weight.Bold if bold else QFont.Weight.Normal
-    return QFont(AURA.font_body, size, weight)
+    if bold:
+        return heading_font(size, bold=True)
+    return body_font(size)
 
 
 class _IconBox(QWidget):
@@ -23,6 +25,8 @@ class _IconBox(QWidget):
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
+        if not painter.isActive():
+            return
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         c = QColor(self._color)
         c.setAlpha(60)
@@ -37,12 +41,15 @@ class MemoryRowWidget(QWidget):
     def __init__(self, message: str, rel_time: str, color: str = AURA.secondary, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setContentsMargins(2, 2, 2, 2)
         layout.addWidget(_IconBox(color, "💭"))
         msg = QLabel(message, self)
         msg.setFont(_font(10))
         msg.setStyleSheet(f"color: {AURA.text_primary};")
-        msg.setWordWrap(True)
+        msg.setWordWrap(False)
+        msg.setTextFormat(Qt.TextFormat.PlainText)
+        fm = msg.fontMetrics()
+        msg.setText(fm.elidedText(message, Qt.TextElideMode.ElideRight, 220))
         layout.addWidget(msg, 1)
         ts = QLabel(rel_time, self)
         ts.setFont(_font(9))
@@ -55,7 +62,7 @@ class MissionRowWidget(QWidget):
     def __init__(self, time_str: str, message: str, icon_color: str = AURA.primary, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setContentsMargins(2, 2, 2, 2)
         ts = QLabel(time_str, self)
         ts.setFont(_font(9))
         ts.setFixedWidth(72)
@@ -65,7 +72,10 @@ class MissionRowWidget(QWidget):
         msg = QLabel(message, self)
         msg.setFont(_font(10))
         msg.setStyleSheet(f"color: {AURA.text_primary};")
-        msg.setWordWrap(True)
+        msg.setWordWrap(False)
+        msg.setTextFormat(Qt.TextFormat.PlainText)
+        fm = msg.fontMetrics()
+        msg.setText(fm.elidedText(message, Qt.TextElideMode.ElideRight, 220))
         layout.addWidget(msg, 1)
 
 
@@ -87,7 +97,7 @@ class PanelHeaderWidget(QWidget):
         layout.setSpacing(0)
         top = QHBoxLayout()
         title_lbl = QLabel(title, self)
-        title_lbl.setFont(_font(11, True))
+        title_lbl.setFont(heading_font(11, bold=True))
         title_lbl.setStyleSheet(f"color: {AURA.text_primary};")
         top.addWidget(title_lbl)
         top.addStretch()

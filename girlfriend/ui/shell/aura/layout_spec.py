@@ -8,8 +8,9 @@ from pathlib import Path
 DESIGN_W = 1920
 DESIGN_H = 1080
 ASPECT_RATIO = DESIGN_W / DESIGN_H
-EDGE_MARGIN_PX = 16
-GAP_PX = 12
+EDGE_MARGIN_PX = 24
+GAP_PX = 20
+TITLE_BAR_RESERVE_PX = 36
 
 Z_BACKGROUND = 0
 Z_HUD = 10
@@ -18,7 +19,7 @@ Z_LAYOUT_DEBUG = 99
 
 REFERENCE_IMAGE = Path(__file__).resolve().parents[4] / (
     "assets/c__Users_Md._Mozammel_Hossan_AppData_Roaming_Cursor_User_workspaceStorage_"
-    "81f36791c3dcf9ee848cd9fcf291471c_images_AURA_Dashbord-48161ff9-e1bb-44d0-8216-4308013216d4.png"
+    "81f36791c3dcf9ee848cd9fcf291471c_images_image-69fce0de-4d4e-4190-8013-567b0117aead.png"
 )
 
 
@@ -47,11 +48,17 @@ def rects_overlap(a: Rect, b: Rect, gap: float = 0.0) -> bool:
     )
 
 
-def compute_compression(view_w: float, view_h: float) -> float:
+def compute_compression(
+    view_w: float,
+    view_h: float,
+    *,
+    chrome_h: float = 0.0,
+) -> float:
     """Scale factor when the viewport is smaller than the design canvas."""
     if view_w <= 0 or view_h <= 0:
         return 1.0
-    return min(1.0, view_w / DESIGN_W, view_h / DESIGN_H)
+    eff_h = max(1.0, view_h - chrome_h)
+    return min(1.0, view_w / DESIGN_W, eff_h / DESIGN_H)
 
 
 def clamp_rect(r: Rect, canvas_w: float, canvas_h: float, margin: float = 0.0) -> Rect:
@@ -87,19 +94,19 @@ def build_layout(
 ) -> AuraLayoutSpec:
     w, h = width, height
     mx = EDGE_MARGIN_PX
-    gap = GAP_PX
-    comp = max(0.72, min(1.0, compression))
-    top_h = 72.0
-    deck_h = 80.0 * comp
-    bottom_h = 200.0 * comp
+    comp = max(0.58, min(1.0, compression))
+    gap = max(6.0, GAP_PX * comp)
+    top_h = 76.0
+    deck_h = max(60.0, 72.0 * comp)
+    bottom_h = max(160.0, 172.0 * comp)
 
     deck_y = h - EDGE_MARGIN_PX - deck_h
     bottom_y = deck_y - gap - bottom_h
     content_top = top_h + gap
     content_bottom = bottom_y - gap
 
-    sidebar_w = 240.0
-    metrics_w = 656.0
+    sidebar_w = 228.0
+    metrics_w = 600.0
     hero_x = mx + sidebar_w + gap
     hero_w = w - mx - sidebar_w - gap - metrics_w - gap - mx
     metrics_x = hero_x + hero_w + gap

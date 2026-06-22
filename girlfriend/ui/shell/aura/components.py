@@ -10,17 +10,20 @@ from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (
     QFrame,
+    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
 from girlfriend.services.events import CommandExecuted, PipelineTraceRecorded
 from girlfriend.ui.shell.aura.helpers import format_pipeline_thought, relative_time
+from girlfriend.ui.shell.aura.visual_fx import apply_cyan_glow, apply_heading_glow, body_font, heading_font, paint_glass_panel
 from girlfriend.ui.shell.aura.widgets.row_widgets import MemoryRowWidget, MissionRowWidget, PanelHeaderWidget
 from girlfriend.ui.shell.holographic.components import NeonSpeechWaveformWidget
 from girlfriend.ui.shell.holographic.premium_widgets import EnhancedWireframeGlobe
@@ -39,8 +42,7 @@ def _color(hex_str: str, alpha: int = 255) -> QColor:
 
 
 def _font(size: int = 12, bold: bool = False) -> QFont:
-    weight = QFont.Weight.Bold if bold else QFont.Weight.Normal
-    return QFont(AURA.font_body, size, weight)
+    return heading_font(size, bold=bold) if bold else body_font(size)
 
 
 class AuraPanel(QWidget):
@@ -48,8 +50,9 @@ class AuraPanel(QWidget):
         super().__init__(parent)
         self.setObjectName("AuraPanel")
         self.border_color = border_color or AURA.primary
+        self._proxy_mode = False
         self.main_layout = QVBoxLayout(self)
-        self.main_layout.setContentsMargins(AURA.space_md, AURA.space_md, AURA.space_md, AURA.space_md)
+        self.main_layout.setContentsMargins(12, 12, 12, 12)
         self.main_layout.setSpacing(AURA.space_xs)
         self.body = QWidget(self)
         self.body.setStyleSheet("background: transparent;")
@@ -57,29 +60,38 @@ class AuraPanel(QWidget):
         self.body_layout.setContentsMargins(0, 0, 0, 0)
         self.main_layout.addWidget(self.body, 1)
 
+        self._glow = QGraphicsDropShadowEffect(self)
+        self._glow.setBlurRadius(18)
+        self._glow.setColor(_color(self.border_color, 100))
+        self._glow.setOffset(0, 0)
+        self.setGraphicsEffect(self._glow)
+
     def set_proxy_mode(self, enabled: bool) -> None:
-        pass
+        self._proxy_mode = enabled
+        self.setGraphicsEffect(None if enabled else self._glow)
 
     def set_body_widget(self, widget: QWidget) -> None:
         self.body_layout.addWidget(widget)
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
+        if not painter.isActive():
+            return
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        w, h = float(self.width()), float(self.height())
-        path = QPainterPath()
-        path.addRoundedRect(0, 0, w, h, float(AURA.radius_md), float(AURA.radius_md))
-        painter.fillPath(path, _color(AURA.bg_deep, 210))
-        bc = _color(self.border_color, 90)
-        painter.setPen(QPen(bc, 1.0))
-        painter.drawPath(path)
-        painter.setPen(QPen(_color(self.border_color, 35), 2.5))
-        painter.drawPath(path)
+        paint_glass_panel(
+            painter,
+            float(self.width()),
+            float(self.height()),
+            self.border_color,
+            radius=float(AURA.radius_md),
+        )
 
 
 class _HexLogoWidget(QWidget):
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
+        if not painter.isActive():
+            return
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         cx, cy = self.width() / 2.0, self.height() / 2.0
         size = min(self.width(), self.height()) * 0.38
@@ -101,20 +113,27 @@ class _HexLogoWidget(QWidget):
 class AuraTopBar(QWidget):
     def __init__(self, bootstrap: "ApplicationBootstrap", parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._event_count = 0
+        self._event_count = 1
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(AURA.space_lg, 6, AURA.space_lg, 6)
+        layout.setContentsMargins(AURA.space_lg, 4, AURA.space_lg, 4)
+        layout.setSpacing(20)
 
-        secure_box = QVBoxLayout()
+        logo_row = QHBoxLayout()
+        logo_row.setSpacing(6)
+        orb = EnhancedWireframeGlobe(self)
+        orb.setFixedSize(32, 32)
+        brand_title = QLabel("AURA", self)
+        brand_title.setFont(heading_font(11, bold=True))
+        brand_title.setStyleSheet(f"color: {AURA.text_primary}; background: transparent;")
+        logo_row.addWidget(orb)
+        logo_row.addWidget(brand_title)
+        layout.addLayout(logo_row)
+
+        layout.addSpacing(12)
         self._secure = QLabel("🛡 System Secure", self)
         self._secure.setObjectName("AuraSecurePill")
-        secure_sub = QLabel("All systems operational", self)
-        secure_sub.setFont(_font(8))
-        secure_sub.setStyleSheet(f"color: {AURA.success};")
-        secure_box.addWidget(self._secure)
-        secure_box.addWidget(secure_sub)
-        layout.addLayout(secure_box)
-        layout.addStretch(1)
+        layout.addWidget(self._secure)
+        layout.addStretch(2)
 
         clock_col = QVBoxLayout()
         clock_col.setSpacing(0)
@@ -124,14 +143,15 @@ class AuraTopBar(QWidget):
         self._date.setStyleSheet(f"color: {AURA.text_muted};")
         self._time = QLabel("", self)
         self._time.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._time.setFont(_font(18, True))
+        self._time.setFont(heading_font(16))
         self._time.setStyleSheet(f"color: {AURA.text_primary};")
+        apply_cyan_glow(self._time, blur=16, alpha=120)
         clock_col.addWidget(self._date)
         clock_col.addWidget(self._time)
         layout.addLayout(clock_col)
-        layout.addStretch(1)
+        layout.addStretch(2)
 
-        self._badge = QLabel("0", self)
+        self._badge = QLabel("1", self)
         self._badge.setStyleSheet(
             f"background: {AURA.secondary}; color: white; border-radius: 8px; "
             "padding: 1px 6px; font-size: 9px; font-weight: bold;"
@@ -168,7 +188,7 @@ class AuraTopBar(QWidget):
 
     def _tick_clock(self) -> None:
         now = datetime.now()
-        self._date.setText(now.strftime("%A, %d %B %Y"))
+        self._date.setText(now.strftime("%d %B %Y"))
         self._time.setText(now.strftime("%I:%M %p"))
 
     def increment_notifications(self) -> None:
@@ -183,6 +203,20 @@ class AuraTopBar(QWidget):
 
 
 class _NavItemButton(QPushButton):
+    _ICONS = {
+        "mission_control": "⊞",
+        "ai_assistant": "🤖",
+        "chat_voice": "💬",
+        "system_monitor": "📊",
+        "performance_metrics": "📈",
+        "knowledge_content": "📚",
+        "memory_core": "🧠",
+        "automation": "⚙",
+        "apps_data": "📁",
+        "settings": "🔧",
+        "configuration": "🛠",
+    }
+
     def __init__(
         self,
         label: str,
@@ -194,20 +228,70 @@ class _NavItemButton(QPushButton):
         self.item_id = item_id
         self._label_text = label
         self._subtitle = subtitle
-        self._active = item_id == "mission_control"
+        self._active = item_id == "ai_assistant"
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(44 if subtitle else 40)
-        self.setText(f"  {label}")
+        self.setFixedHeight(40 if not subtitle else 46)
+        self.setObjectName("AuraNavItemActive" if self._active else "AuraNavItem")
+
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(10, 4, 8, 4)
+        outer.setSpacing(8)
+        icon = QLabel(self._ICONS.get(item_id, "◆"), self)
+        icon.setFixedSize(24, 24)
+        icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        icon.setStyleSheet(
+            f"background: rgba(0,255,255,0.08); color: {AURA.primary}; "
+            f"border-radius: 8px; font-size: 14px;"
+        )
+        outer.addWidget(icon)
+        text_col = QVBoxLayout()
+        text_col.setSpacing(0)
+        self._title = QLabel(label, self)
+        self._title.setFont(body_font(9, semibold=self._active))
+        self._title.setStyleSheet(
+            f"color: {AURA.primary if self._active else AURA.text_primary}; background: transparent;"
+        )
+        self._title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self._title.setMinimumWidth(0)
+        text_col.addWidget(self._title)
+        if subtitle:
+            sub = QLabel(subtitle, self)
+            sub.setFont(body_font(7))
+            sub.setStyleSheet(f"color: {AURA.text_muted}; background: transparent;")
+            text_col.addWidget(sub)
+        outer.addLayout(text_col, 1)
+        self.setFlat(True)
+        for child in self.findChildren(QLabel):
+            child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
     def set_active(self, active: bool) -> None:
         self._active = active
         self.setObjectName("AuraNavItemActive" if active else "AuraNavItem")
+        self._title.setFont(body_font(9, semibold=active))
+        self._title.setStyleSheet(
+            f"color: {AURA.primary if active else AURA.text_primary}; background: transparent;"
+        )
         self.style().unpolish(self)
         self.style().polish(self)
+        self._elide_title()
         self.update()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._elide_title()
+
+    def _elide_title(self) -> None:
+        if not hasattr(self, "_title"):
+            return
+        avail = max(40, self.width() - 50)
+        self._title.setText(
+            self._title.fontMetrics().elidedText(self._label_text, Qt.TextElideMode.ElideRight, avail)
+        )
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
+        if not painter.isActive():
+            return
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         path = QPainterPath()
         path.addRoundedRect(0, 0, self.width(), self.height(), 10, 10)
@@ -217,8 +301,6 @@ class _NavItemButton(QPushButton):
             grad.setColorAt(1.0, _color(AURA.primary, 10))
             painter.fillPath(path, grad)
             painter.fillRect(0, 8, 3, self.height() - 16, _color(AURA.primary, 230))
-        painter.end()
-        super().paintEvent(event)
 
 
 class AuraSidebar(QWidget):
@@ -230,45 +312,30 @@ class AuraSidebar(QWidget):
         ("chat_voice", "Chat & Voice", ""),
         ("system_monitor", "System Monitor", ""),
         ("performance_metrics", "Performance Metrics", ""),
-        ("knowledge_content", "Knowledge & Content", ""),
+        ("knowledge_content", "Knowledge & Context", ""),
         ("memory_core", "Memory Core", ""),
         ("automation", "Automation", ""),
-        ("apps_data", "Apps & Data", ""),
+        ("apps_data", "Files & Data", ""),
         ("settings", "Settings", ""),
         ("configuration", "Configuration", ""),
     )
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(4, 4, 4, 4)
-        outer.setSpacing(4)
-
-        logo_row = QHBoxLayout()
-        orb = EnhancedWireframeGlobe(self)
-        orb.setFixedSize(48, 48)
-        brand = QVBoxLayout()
-        brand.setSpacing(0)
-        t = QLabel("AURA", self)
-        t.setFont(_font(14, True))
-        t.setStyleSheet(f"color: {AURA.text_primary};")
-        s = QLabel("OS INTELLIGENCE SYSTEM", self)
-        s.setFont(_font(7))
-        s.setStyleSheet(f"color: {AURA.text_muted}; letter-spacing: 1px;")
-        brand.addWidget(t)
-        brand.addWidget(s)
-        logo_row.addWidget(orb)
-        logo_row.addLayout(brand)
-        outer.addLayout(logo_row)
+        outer.setContentsMargins(AURA.space_sm, 0, 4, 4)
+        outer.setSpacing(AURA.space_md)
 
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setStyleSheet("background: transparent; border: none;")
         nav_host = QWidget()
         nav_layout = QVBoxLayout(nav_host)
-        nav_layout.setContentsMargins(0, 0, 0, 0)
-        nav_layout.setSpacing(2)
+        nav_layout.setContentsMargins(AURA.space_sm, 0, 0, 0)
+        nav_layout.setSpacing(AURA.space_sm)
         self._buttons: dict[str, _NavItemButton] = {}
         for item_id, label, sub in self._ITEMS:
             btn = _NavItemButton(label, item_id, sub, nav_host)
@@ -278,14 +345,18 @@ class AuraSidebar(QWidget):
         nav_layout.addStretch()
         scroll.setWidget(nav_host)
         outer.addWidget(scroll, 1)
+        QTimer.singleShot(0, lambda: scroll.verticalScrollBar().setValue(0))
 
         status_hdr = QHBoxLayout()
-        status_hdr.addWidget(QLabel("All Status", self))
+        ai_status = QLabel("AI Status", self)
+        ai_status.setFont(_font(9, True))
+        ai_status.setStyleSheet(f"color: {AURA.text_primary};")
+        status_hdr.addWidget(ai_status)
         status_hdr.addStretch()
         status_hdr.addWidget(QLabel("▾", self))
         outer.addLayout(status_hdr)
         self._status_globe = EnhancedWireframeGlobe(self)
-        self._status_globe.setFixedHeight(80)
+        self._status_globe.setFixedHeight(64)
         outer.addWidget(self._status_globe)
 
         upgrade = QPushButton("⭐ Upgrade to Pro", self)
@@ -293,7 +364,8 @@ class AuraSidebar(QWidget):
         upgrade.setCursor(Qt.CursorShape.PointingHandCursor)
         outer.addWidget(upgrade)
 
-        self._buttons["mission_control"].set_active(True)
+        self._buttons["ai_assistant"].set_active(True)
+        self._buttons["mission_control"].set_active(False)
 
     def _on_nav(self, item_id: str) -> None:
         for nid, btn in self._buttons.items():
@@ -408,7 +480,7 @@ class MemoryCorePanel(QWidget):
         super().__init__(parent)
         self._bootstrap = bootstrap
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setContentsMargins(0, 0, 0, 0)
         self._header = PanelHeaderWidget("AI Memory Core", "Your context & memories", parent=self)
         layout.addWidget(self._header)
         self._scroll = QScrollArea(self)
@@ -454,7 +526,7 @@ class MissionLogPanel(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setContentsMargins(0, 0, 0, 0)
         self._header = PanelHeaderWidget("Mission Log", "Recent system activities", parent=self)
         layout.addWidget(self._header)
         self._scroll = QScrollArea(self)
@@ -465,6 +537,7 @@ class MissionLogPanel(QWidget):
         self._scroll.setWidget(self._host)
         layout.addWidget(self._scroll, 1)
         self.push("System health check completed", AURA.metric_gpu)
+        self.push("Opened web browser", AURA.primary)
 
     def push(self, message: str, color: str = AURA.primary) -> None:
         ts = datetime.now().strftime("%I:%M %p")
@@ -487,11 +560,14 @@ class AiThoughtsPanel(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setContentsMargins(0, 0, 0, 0)
         header = QHBoxLayout()
         col = QVBoxLayout()
-        col.addWidget(QLabel("AI Thoughts"))
-        sub = QLabel("Real-time reasoning engine")
+        thoughts_title = QLabel("AI Thoughts", self)
+        thoughts_title.setFont(heading_font(11, bold=True))
+        thoughts_title.setStyleSheet(f"color: {AURA.text_primary};")
+        col.addWidget(thoughts_title)
+        sub = QLabel("Real-time reasoning engine", self)
         sub.setFont(_font(8))
         sub.setStyleSheet(f"color: {AURA.text_muted};")
         col.addWidget(sub)
@@ -505,7 +581,11 @@ class AiThoughtsPanel(QWidget):
         body = QHBoxLayout()
         self._brain = _NeuralHeadIcon(self)
         self._brain.setFixedSize(72, 72)
-        self._text = QLabel(format_pipeline_thought(None), self)
+        self._text = QLabel(
+            "I analyzed your system performance and found optimization opportunities. "
+            "Memory usage is within normal parameters.",
+            self,
+        )
         self._text.setWordWrap(True)
         self._text.setFont(_font(10))
         self._text.setStyleSheet(f"color: {AURA.text_muted};")
@@ -546,6 +626,8 @@ class _NeuralHeadIcon(QWidget):
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
+        if not painter.isActive():
+            return
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         cx, cy = self.width() / 2.0, self.height() / 2.0
         nodes = [(cx - 18, cy - 8), (cx - 8, cy - 18), (cx + 10, cy - 14), (cx + 20, cy), (cx + 6, cy + 16), (cx - 14, cy + 12)]
