@@ -33,14 +33,21 @@ _BUILTIN_THEMES = {
 }
 
 _HOLOGRAPHIC_THEME_IDS = frozenset({"holographic", "mission_control"})
+_AURA_THEME_IDS = frozenset({"aura"})
 
 
 def normalize_theme(theme_id: str | None) -> str:
-    """Map legacy aliases to the canonical holographic theme id."""
-    tid = str(theme_id or "holographic").strip().lower().replace(" ", "_")
+    """Map legacy aliases to canonical theme ids."""
+    tid = str(theme_id or "aura").strip().lower().replace(" ", "_")
     if tid in _HOLOGRAPHIC_THEME_IDS:
         return "holographic"
-    return tid or "holographic"
+    if tid in _AURA_THEME_IDS:
+        return "aura"
+    return tid or "aura"
+
+
+def is_aura_theme(theme_id: str | None) -> bool:
+    return normalize_theme(theme_id) == "aura"
 
 
 def is_holographic_theme(theme_id: str | None) -> bool:
@@ -82,6 +89,8 @@ class ThemeProvider:
         elif legacy.is_file() and tid == "dark":
             self._stylesheet = legacy.read_text(encoding="utf-8")
         elif is_holographic_theme(tid):
+            self._stylesheet = ""
+        elif is_aura_theme(tid):
             self._stylesheet = ""
         elif tid != "cyberpunk_glass":
             fallback = _themes_dir() / "cyberpunk_glass" / "stylesheet.qss"

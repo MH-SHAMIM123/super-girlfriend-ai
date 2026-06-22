@@ -69,7 +69,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     app.setFont(QFont("Segoe UI", 10))
 
     config = ConfigManager()
-    config.merge_defaults({"theme": "holographic"})
+    config.merge_defaults({"theme": "aura"})
     theme = config.ensure_canonical_theme()
     config.set("voice_enabled", True)
     if args.no_wake:

@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from girlfriend.ai_models.model_router import SUPER_GIRLFRIEND_SYSTEM_PROMPT, ModelRouter, RouterResult
+from girlfriend.ai_models.model_router import AURA_SYSTEM_PROMPT, ModelRouter, RouterResult
 from girlfriend.commands import girlfriend_emotions
 from girlfriend.core.command_center import CommandCenter, CommandResult
 from girlfriend.core.memory_system import MemorySystem
@@ -285,7 +285,7 @@ class OrchestrationService:
             return resp
 
         tone_hint = self._learner.tone_hint_for_prompt()
-        system_prompt = SUPER_GIRLFRIEND_SYSTEM_PROMPT.strip()
+        system_prompt = AURA_SYSTEM_PROMPT.strip()
         user_name = self._commands.build_context(speak_fn).profile_name
         system_prompt += f"\n- The user's preferred name is {user_name}."
         if tone_hint:

@@ -1,7 +1,7 @@
-"""Backward-compatible shim — use HolographicShell instead."""
+"""Backward-compatible shim — use AuraShell as Mission Control."""
 
-from girlfriend.ui.shell.holographic_shell import HolographicShell
+from girlfriend.ui.shell.aura_shell import AuraShell
 
-MissionControlShell = HolographicShell
+MissionControlShell = AuraShell
 
-__all__ = ["MissionControlShell", "HolographicShell"]
+__all__ = ["MissionControlShell", "AuraShell"]

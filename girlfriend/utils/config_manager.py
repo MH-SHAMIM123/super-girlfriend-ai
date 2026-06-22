@@ -18,7 +18,7 @@ class ConfigManager:
         self._data: dict[str, Any] = read_json_file(
             self.path,
             {
-                "theme": "holographic",
+                "theme": "aura",
                 "primary_model": "auto",
                 "require_wake_word": False,
                 "wake_phrases": [
@@ -41,10 +41,10 @@ class ConfigManager:
         self.ensure_canonical_theme()
 
     def ensure_canonical_theme(self) -> str:
-        """Normalize legacy theme ids and persist holographic as the default shell."""
+        """Normalize legacy theme ids and persist aura as the default shell."""
         from girlfriend.ui.themes.theme_provider import normalize_theme
 
-        raw = str(self._data.get("theme", "holographic") or "holographic")
+        raw = str(self._data.get("theme", "aura") or "aura")
         canonical = normalize_theme(raw)
         if raw != canonical:
             self._data["theme"] = canonical
