@@ -37,6 +37,15 @@ def test_expected_regions() -> None:
     assert len(names) == 9
 
 
+def test_compression_layout() -> None:
+    from girlfriend.ui.shell.aura.layout_spec import build_layout, compute_compression
+
+    assert compute_compression(1920, 1080) == 1.0
+    spec = build_layout(compression=0.8)
+    assert spec.bottom_memory.h < 200
+    assert len(validate_layout(spec)) == 0
+
+
 def test_geometry_constants() -> None:
     spec = build_layout()
     assert spec.top_bar.h == 72

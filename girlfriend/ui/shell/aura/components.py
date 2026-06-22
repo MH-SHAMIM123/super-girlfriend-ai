@@ -3,26 +3,27 @@
 from __future__ import annotations
 
 import math
-import time
-from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Callable, Optional
+from datetime import datetime
+from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
-from girlfriend.ui.shell.aura.layout_spec import DESIGN_W
-from girlfriend.ui.shell.holographic.components import NeonSpeechWaveformWidget, WireframeGlobe
+from girlfriend.services.events import CommandExecuted, PipelineTraceRecorded
+from girlfriend.ui.shell.aura.helpers import format_pipeline_thought, relative_time
+from girlfriend.ui.shell.aura.widgets.row_widgets import MemoryRowWidget, MissionRowWidget, PanelHeaderWidget
+from girlfriend.ui.shell.holographic.components import NeonSpeechWaveformWidget
+from girlfriend.ui.shell.holographic.premium_widgets import EnhancedWireframeGlobe
 from girlfriend.ui.themes.aura_tokens import AURA
 
 if TYPE_CHECKING:
@@ -43,31 +44,13 @@ def _font(size: int = 12, bold: bool = False) -> QFont:
 
 
 class AuraPanel(QWidget):
-    """Glass panel with rounded corners and neon border."""
-
-    def __init__(
-        self,
-        title: str = "",
-        parent: QWidget | None = None,
-        border_color: str | None = None,
-    ) -> None:
+    def __init__(self, title: str = "", parent: QWidget | None = None, border_color: str | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("AuraPanel")
-        self.title = title
         self.border_color = border_color or AURA.primary
-        self._proxy_mode = False
-
         self.main_layout = QVBoxLayout(self)
-        self.main_layout.setContentsMargins(AURA.space_md, 36 if title else AURA.space_md, AURA.space_md, AURA.space_md)
+        self.main_layout.setContentsMargins(AURA.space_md, AURA.space_md, AURA.space_md, AURA.space_md)
         self.main_layout.setSpacing(AURA.space_xs)
-
-        if title:
-            self.title_label = QLabel(title, self)
-            self.title_label.setObjectName("PanelTitle")
-            self.title_label.setFont(_font(11, True))
-            self.title_label.setStyleSheet(f"color: {AURA.text_primary}; background: transparent;")
-            self.title_label.setGeometry(AURA.space_md, 10, 300, 22)
-
         self.body = QWidget(self)
         self.body.setStyleSheet("background: transparent;")
         self.body_layout = QVBoxLayout(self.body)
@@ -75,7 +58,7 @@ class AuraPanel(QWidget):
         self.main_layout.addWidget(self.body, 1)
 
     def set_proxy_mode(self, enabled: bool) -> None:
-        self._proxy_mode = enabled
+        pass
 
     def set_body_widget(self, widget: QWidget) -> None:
         self.body_layout.addWidget(widget)
@@ -84,23 +67,13 @@ class AuraPanel(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = float(self.width()), float(self.height())
-        r = float(AURA.radius_md)
-
         path = QPainterPath()
-        path.addRoundedRect(0, 0, w, h, r, r)
-        painter.fillPath(path, _color(AURA.bg_deep, 200))
-
-        inner = QLinearGradient(0, 0, 0, h)
-        inner.setColorAt(0.0, _color("#FFFFFF", 12))
-        inner.setColorAt(1.0, _color("#000000", 40))
-        painter.fillPath(path, inner)
-
-        bc = _color(self.border_color, 80)
+        path.addRoundedRect(0, 0, w, h, float(AURA.radius_md), float(AURA.radius_md))
+        painter.fillPath(path, _color(AURA.bg_deep, 210))
+        bc = _color(self.border_color, 90)
         painter.setPen(QPen(bc, 1.0))
         painter.drawPath(path)
-
-        glow = _color(self.border_color, 35)
-        painter.setPen(QPen(glow, 3.0))
+        painter.setPen(QPen(_color(self.border_color, 35), 2.5))
         painter.drawPath(path)
 
 
@@ -121,85 +94,72 @@ class _HexLogoWidget(QWidget):
                 path.lineTo(x, y)
         path.closeSubpath()
         painter.setPen(QPen(_color(AURA.primary, 200), 2.0))
-        painter.setBrush(_color(AURA.primary, 40))
+        painter.setBrush(_color(AURA.primary, 50))
         painter.drawPath(path)
 
 
 class AuraTopBar(QWidget):
-    """Top navigation: logo, secure pill, clock, notifications, profile."""
-
     def __init__(self, bootstrap: "ApplicationBootstrap", parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._bootstrap = bootstrap
+        self._event_count = 0
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(AURA.space_lg, 8, AURA.space_lg, 8)
-        layout.setSpacing(AURA.space_md)
-
-        left = QHBoxLayout()
-        logo = _HexLogoWidget(self)
-        logo.setFixedSize(40, 40)
-        left.addWidget(logo)
-        brand = QVBoxLayout()
-        brand.setSpacing(0)
-        title = QLabel("AURA", self)
-        title.setFont(_font(16, True))
-        title.setStyleSheet(f"color: {AURA.text_primary}; letter-spacing: 2px;")
-        sub = QLabel("OS INTELLIGENCE SYSTEM", self)
-        sub.setFont(_font(8))
-        sub.setStyleSheet(f"color: {AURA.text_muted}; letter-spacing: 2px;")
-        brand.addWidget(title)
-        brand.addWidget(sub)
-        left.addLayout(brand)
-        left.addSpacing(AURA.space_lg)
+        layout.setContentsMargins(AURA.space_lg, 6, AURA.space_lg, 6)
 
         secure_box = QVBoxLayout()
-        secure_box.setSpacing(0)
         self._secure = QLabel("🛡 System Secure", self)
         self._secure.setObjectName("AuraSecurePill")
         secure_sub = QLabel("All systems operational", self)
         secure_sub.setFont(_font(8))
-        secure_sub.setStyleSheet(f"color: {AURA.success}; padding-left: 4px;")
+        secure_sub.setStyleSheet(f"color: {AURA.success};")
         secure_box.addWidget(self._secure)
         secure_box.addWidget(secure_sub)
-        left.addLayout(secure_box)
-        layout.addLayout(left)
-
-        layout.addStretch(1)
-        self._clock = QLabel("", self)
-        self._clock.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._clock.setFont(_font(13))
-        self._clock.setStyleSheet(f"color: {AURA.text_primary};")
-        layout.addWidget(self._clock)
+        layout.addLayout(secure_box)
         layout.addStretch(1)
 
-        right = QHBoxLayout()
-        right.setSpacing(AURA.space_md)
-        self._notif = QLabel("🔔", self)
-        self._notif.setStyleSheet(f"color: {AURA.secondary}; font-size: 16px;")
-        self._badge = QLabel("3", self)
+        clock_col = QVBoxLayout()
+        clock_col.setSpacing(0)
+        self._date = QLabel("", self)
+        self._date.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._date.setFont(_font(10))
+        self._date.setStyleSheet(f"color: {AURA.text_muted};")
+        self._time = QLabel("", self)
+        self._time.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._time.setFont(_font(18, True))
+        self._time.setStyleSheet(f"color: {AURA.text_primary};")
+        clock_col.addWidget(self._date)
+        clock_col.addWidget(self._time)
+        layout.addLayout(clock_col)
+        layout.addStretch(1)
+
+        self._badge = QLabel("0", self)
         self._badge.setStyleSheet(
             f"background: {AURA.secondary}; color: white; border-radius: 8px; "
-            "padding: 1px 5px; font-size: 9px; font-weight: bold;"
+            "padding: 1px 6px; font-size: 9px; font-weight: bold;"
         )
-        notif_box = QHBoxLayout()
-        notif_box.addWidget(self._notif)
-        notif_box.addWidget(self._badge)
-        right.addLayout(notif_box)
+        layout.addWidget(QLabel("🔔", self))
+        layout.addWidget(self._badge)
 
-        profile = QVBoxLayout()
-        profile.setSpacing(0)
         prof = bootstrap.orchestrator.memory.get_primary_profile()
         name = (prof.name if prof else None) or "Shamim"
+        avatar = QLabel("S", self)
+        avatar.setFixedSize(32, 32)
+        avatar.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        avatar.setStyleSheet(
+            f"background: {AURA.secondary}; color: white; border-radius: 16px; font-weight: bold;"
+        )
+        profile = QVBoxLayout()
+        profile.setSpacing(0)
         self._user = QLabel(name, self)
         self._user.setFont(_font(11, True))
-        self._user.setStyleSheet(f"color: {AURA.text_primary};")
         self._role = QLabel("Administrator", self)
-        self._role.setFont(_font(9))
+        self._role.setFont(_font(8))
         self._role.setStyleSheet(f"color: {AURA.text_muted};")
         profile.addWidget(self._user)
         profile.addWidget(self._role)
-        right.addLayout(profile)
-        layout.addLayout(right)
+        prof_row = QHBoxLayout()
+        prof_row.addWidget(avatar)
+        prof_row.addLayout(profile)
+        layout.addLayout(prof_row)
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick_clock)
@@ -208,340 +168,392 @@ class AuraTopBar(QWidget):
 
     def _tick_clock(self) -> None:
         now = datetime.now()
-        self._clock.setText(now.strftime("%A, %d %B %Y  |  %I:%M %p"))
+        self._date.setText(now.strftime("%A, %d %B %Y"))
+        self._time.setText(now.strftime("%I:%M %p"))
+
+    def increment_notifications(self) -> None:
+        self._event_count += 1
+        self._badge.setText(str(min(99, self._event_count)))
 
     def set_secure(self, ok: bool, detail: str = "") -> None:
         if ok:
             self._secure.setText("🛡 System Secure")
-            self._secure.setStyleSheet(
-                f"background: rgba(0,255,133,0.12); color: {AURA.success}; "
-                "border: 1px solid rgba(0,255,133,0.35); border-radius: 20px; padding: 4px 14px;"
-            )
         else:
             self._secure.setText(f"⚠ {detail or 'Alert'}")
-            self._secure.setStyleSheet(
-                f"background: rgba(255,51,102,0.12); color: {AURA.danger}; "
-                "border: 1px solid rgba(255,51,102,0.35); border-radius: 20px; padding: 4px 14px;"
-            )
 
 
 class _NavItemButton(QPushButton):
-    """Sidebar nav row with optional left active indicator."""
-
-    def __init__(self, label: str, item_id: str, parent: QWidget | None = None) -> None:
-        super().__init__(f"  {label}", parent)
+    def __init__(
+        self,
+        label: str,
+        item_id: str,
+        subtitle: str = "",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
         self.item_id = item_id
+        self._label_text = label
+        self._subtitle = subtitle
         self._active = item_id == "mission_control"
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(40)
-        self._apply_style()
+        self.setFixedHeight(44 if subtitle else 40)
+        self.setText(f"  {label}")
 
     def set_active(self, active: bool) -> None:
         self._active = active
-        self._apply_style()
+        self.setObjectName("AuraNavItemActive" if active else "AuraNavItem")
+        self.style().unpolish(self)
+        self.style().polish(self)
         self.update()
-
-    def _apply_style(self) -> None:
-        self.setObjectName("AuraNavItemActive" if self._active else "AuraNavItem")
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = 10.0
         path = QPainterPath()
-        path.addRoundedRect(0, 0, self.width(), self.height(), r, r)
+        path.addRoundedRect(0, 0, self.width(), self.height(), 10, 10)
         if self._active:
             grad = QLinearGradient(0, 0, self.width(), 0)
             grad.setColorAt(0.0, _color(AURA.primary, 55))
-            grad.setColorAt(1.0, _color(AURA.primary, 12))
+            grad.setColorAt(1.0, _color(AURA.primary, 10))
             painter.fillPath(path, grad)
-            painter.fillRect(0, 6, 3, self.height() - 12, _color(AURA.primary, 230))
+            painter.fillRect(0, 8, 3, self.height() - 16, _color(AURA.primary, 230))
         painter.end()
         super().paintEvent(event)
 
 
 class AuraSidebar(QWidget):
-    """Left navigation sidebar with AI status orb."""
-
     nav_clicked = pyqtSignal(str)
 
     _ITEMS = (
-        ("mission_control", "🎯 Mission Control"),
-        ("ai_assistant", "💬 AI Assistant"),
-        ("system_monitor", "📊 System Monitor"),
-        ("memory_core", "🧠 Memory Core"),
-        ("automation", "⚡ Automation"),
-        ("apps_tools", "🔧 Apps & Tools"),
-        ("files_data", "📁 Files & Data"),
-        ("settings", "⚙ Settings"),
+        ("mission_control", "Mission Control", "Dashboard Overview"),
+        ("ai_assistant", "AI Assistant", ""),
+        ("chat_voice", "Chat & Voice", ""),
+        ("system_monitor", "System Monitor", ""),
+        ("performance_metrics", "Performance Metrics", ""),
+        ("knowledge_content", "Knowledge & Content", ""),
+        ("memory_core", "Memory Core", ""),
+        ("automation", "Automation", ""),
+        ("apps_data", "Apps & Data", ""),
+        ("settings", "Settings", ""),
+        ("configuration", "Configuration", ""),
     )
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(4)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(4, 4, 4, 4)
+        outer.setSpacing(4)
 
+        logo_row = QHBoxLayout()
+        orb = EnhancedWireframeGlobe(self)
+        orb.setFixedSize(48, 48)
+        brand = QVBoxLayout()
+        brand.setSpacing(0)
+        t = QLabel("AURA", self)
+        t.setFont(_font(14, True))
+        t.setStyleSheet(f"color: {AURA.text_primary};")
+        s = QLabel("OS INTELLIGENCE SYSTEM", self)
+        s.setFont(_font(7))
+        s.setStyleSheet(f"color: {AURA.text_muted}; letter-spacing: 1px;")
+        brand.addWidget(t)
+        brand.addWidget(s)
+        logo_row.addWidget(orb)
+        logo_row.addLayout(brand)
+        outer.addLayout(logo_row)
+
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("background: transparent; border: none;")
+        nav_host = QWidget()
+        nav_layout = QVBoxLayout(nav_host)
+        nav_layout.setContentsMargins(0, 0, 0, 0)
+        nav_layout.setSpacing(2)
         self._buttons: dict[str, _NavItemButton] = {}
-        self._active_id = "mission_control"
-        for item_id, label in self._ITEMS:
-            btn = _NavItemButton(label, item_id, self)
+        for item_id, label, sub in self._ITEMS:
+            btn = _NavItemButton(label, item_id, sub, nav_host)
             btn.clicked.connect(lambda _c=False, i=item_id: self._on_nav(i))
-            layout.addWidget(btn)
+            nav_layout.addWidget(btn)
             self._buttons[item_id] = btn
+        nav_layout.addStretch()
+        scroll.setWidget(nav_host)
+        outer.addWidget(scroll, 1)
 
-        layout.addStretch(1)
-
-        status_panel = AuraPanel("AI Status: Active & Learning", self, border_color=AURA.primary)
-        orb_host = QWidget(status_panel.body)
-        orb_layout = QVBoxLayout(orb_host)
-        orb_layout.setContentsMargins(0, 0, 0, 0)
-        self._orb = _AiStatusOrb(orb_host)
-        orb_layout.addWidget(self._orb, 0, Qt.AlignmentFlag.AlignCenter)
-        status_panel.set_body_widget(orb_host)
-        status_panel.setMinimumHeight(140)
-        layout.addWidget(status_panel)
+        status_hdr = QHBoxLayout()
+        status_hdr.addWidget(QLabel("All Status", self))
+        status_hdr.addStretch()
+        status_hdr.addWidget(QLabel("▾", self))
+        outer.addLayout(status_hdr)
+        self._status_globe = EnhancedWireframeGlobe(self)
+        self._status_globe.setFixedHeight(80)
+        outer.addWidget(self._status_globe)
 
         upgrade = QPushButton("⭐ Upgrade to Pro", self)
         upgrade.setObjectName("AuraUpgradeButton")
         upgrade.setCursor(Qt.CursorShape.PointingHandCursor)
-        layout.addWidget(upgrade)
+        outer.addWidget(upgrade)
+
+        self._buttons["mission_control"].set_active(True)
 
     def _on_nav(self, item_id: str) -> None:
-        self._active_id = item_id
         for nid, btn in self._buttons.items():
             btn.set_active(nid == item_id)
         self.nav_clicked.emit(item_id)
 
 
-class _AiStatusOrb(QWidget):
-    """Small rotating wireframe sphere."""
+class _CommandInputContainer(QWidget):
+    send_requested = pyqtSignal()
+    mic_clicked = pyqtSignal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setFixedSize(80, 80)
-        self._angle = 0.0
-        self._pulse = 0.0
-        self._timer = QTimer(self)
-        self._timer.timeout.connect(self._tick)
-        self._timer.start(50)
+        self.setMinimumHeight(44)
+        self._input = QLineEdit(self)
+        self._input.setObjectName("AuraCommandInput")
+        self._input.setPlaceholderText("Type a command or ask anything…")
+        self._input.returnPressed.connect(self.send_requested.emit)
 
-    def _tick(self) -> None:
-        self._angle = (self._angle + 2.0) % 360.0
-        self._pulse = (self._pulse + 0.08) % (2 * math.pi)
-        self.update()
+    def line_edit(self) -> QLineEdit:
+        return self._input
 
-    def paintEvent(self, event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        cx, cy = self.width() / 2.0, self.height() / 2.0
-        r = 28.0 + 3.0 * math.sin(self._pulse)
-        glow = _color(AURA.primary, int(60 + 40 * math.sin(self._pulse)))
-        painter.setPen(QPen(glow, 1.5))
-        for lat in range(-60, 61, 30):
-            path = QPainterPath()
-            first = True
-            for lon in range(0, 361, 10):
-                lat_r = math.radians(lat)
-                lon_r = math.radians(lon + self._angle)
-                x3 = r * math.cos(lat_r) * math.cos(lon_r)
-                y3 = r * math.sin(lat_r)
-                px = cx + x3
-                py = cy - y3
-                if first:
-                    path.moveTo(px, py)
-                    first = False
-                else:
-                    path.lineTo(px, py)
-            painter.drawPath(path)
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        m = 8
+        self._input.setGeometry(m, 4, self.width() - 2 * m - 100, self.height() - 8)
+        bx = self.width() - 92
+        for i, (glyph, slot) in enumerate([("🎙", self.mic_clicked), ("≋", None), ("➤", self.send_requested)]):
+            btn = getattr(self, f"_btn{i}", None)
+            if btn is None:
+                btn = QPushButton(glyph, self)
+                btn.setFixedSize(28, 28)
+                btn.setStyleSheet(
+                    f"background: rgba(0,210,255,0.12); border: 1px solid {AURA.primary}; border-radius: 14px;"
+                )
+                if slot:
+                    btn.clicked.connect(slot.emit)
+                setattr(self, f"_btn{i}", btn)
+            btn.move(bx + i * 32, (self.height() - 28) // 2)
 
 
 class AuraCommandDeck(QWidget):
-    """Bottom command input with voice assistant widget."""
-
     send_requested = pyqtSignal(str)
     voice_toggled = pyqtSignal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(AURA.space_md, 8, AURA.space_md, 8)
+        layout.setContentsMargins(AURA.space_md, 6, AURA.space_md, 6)
         layout.setSpacing(AURA.space_md)
 
         core = _HexLogoWidget(self)
-        core.setFixedSize(36, 36)
+        core.setFixedSize(40, 40)
         layout.addWidget(core)
 
-        input_row = QHBoxLayout()
-        self._input = QLineEdit(self)
-        self._input.setObjectName("AuraCommandInput")
-        self._input.setPlaceholderText("Type a command or ask anything…")
-        self._input.returnPressed.connect(self._on_send)
-        input_row.addWidget(self._input, 1)
+        self._input_host = _CommandInputContainer(self)
+        self._input_host.send_requested.connect(self._on_send)
+        self._input_host.mic_clicked.connect(self.voice_toggled.emit)
+        layout.addWidget(self._input_host, 1)
 
-        send = QPushButton("➤", self)
-        send.setFixedSize(36, 36)
-        send.setStyleSheet(
-            f"background: {AURA.primary}; color: #05070A; border-radius: 18px; font-weight: bold;"
+        voice_card = QFrame(self)
+        voice_card.setStyleSheet(
+            f"QFrame {{ background: rgba(255,255,255,0.04); border: 1px solid {_color(AURA.primary, 60).name()}; "
+            f"border-radius: 12px; }}"
         )
-        send.clicked.connect(self._on_send)
-        input_row.addWidget(send)
-        layout.addLayout(input_row, 1)
-
-        voice_box = QVBoxLayout()
-        voice_label = QLabel("Voice Assistant: Active", self)
-        voice_label.setFont(_font(9))
-        voice_label.setStyleSheet(f"color: {AURA.text_muted};")
-        self._waveform = NeonSpeechWaveformWidget(self)
-        self._waveform.setMaximumHeight(36)
-        mic = QPushButton("🎙", self)
-        mic.setFixedSize(40, 40)
+        vc_layout = QHBoxLayout(voice_card)
+        vc_layout.setContentsMargins(8, 4, 8, 4)
+        vc_layout.addWidget(_HexLogoWidget(voice_card))
+        vcol = QVBoxLayout()
+        self._voice_title = QLabel("Voice Assistant", voice_card)
+        self._voice_title.setFont(_font(9, True))
+        self._voice_status = QLabel("Active", voice_card)
+        self._voice_status.setFont(_font(8))
+        self._voice_status.setStyleSheet(f"color: {AURA.primary};")
+        vcol.addWidget(self._voice_title)
+        vcol.addWidget(self._voice_status)
+        vc_layout.addLayout(vcol)
+        self._waveform = NeonSpeechWaveformWidget(voice_card)
+        self._waveform.setMaximumSize(80, 28)
+        vc_layout.addWidget(self._waveform)
+        mic = QPushButton("🎙", voice_card)
+        mic.setFixedSize(32, 32)
         mic.setStyleSheet(
-            f"background: rgba(0,210,255,0.15); border: 1px solid {AURA.primary}; border-radius: 20px;"
+            f"background: rgba(0,210,255,0.15); border: 1px solid {AURA.primary}; border-radius: 16px;"
         )
         mic.clicked.connect(self.voice_toggled.emit)
-        voice_row = QHBoxLayout()
-        voice_row.addWidget(self._waveform, 1)
-        voice_row.addWidget(mic)
-        voice_box.addWidget(voice_label)
-        voice_box.addLayout(voice_row)
-        layout.addLayout(voice_box)
+        vc_layout.addWidget(mic)
+        layout.addWidget(voice_card)
 
     def _on_send(self) -> None:
-        text = self._input.text().strip()
+        text = self._input_host.line_edit().text().strip()
         if text:
             self.send_requested.emit(text)
-            self._input.clear()
+            self._input_host.line_edit().clear()
 
     def set_prefill(self, text: str) -> None:
-        self._input.setText(text)
-        self._input.setFocus()
+        self._input_host.line_edit().setText(text)
+        self._input_host.line_edit().setFocus()
 
     def set_level(self, level: float) -> None:
         self._waveform.set_level(level)
 
-
-class MemoryCorePanel(AuraPanel):
-    """Recent memory entries from MemorySystem."""
-
-    def __init__(self, bootstrap: "ApplicationBootstrap", parent: QWidget | None = None) -> None:
-        super().__init__("AI Memory Core", parent, border_color=AURA.secondary)
-        self._bootstrap = bootstrap
-        self._list = QListWidget(self.body)
-        self._list.setStyleSheet(
-            f"background: transparent; border: none; color: {AURA.text_primary}; font-size: 11px;"
+    def set_voice_active(self, active: bool) -> None:
+        self._voice_status.setText("Active" if active else "Off")
+        self._voice_status.setStyleSheet(
+            f"color: {AURA.primary if active else AURA.text_muted};"
         )
-        self.set_body_widget(self._list)
+
+
+class MemoryCorePanel(QWidget):
+    def __init__(self, bootstrap: "ApplicationBootstrap", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._bootstrap = bootstrap
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        self._header = PanelHeaderWidget("AI Memory Core", "Your context & memories", parent=self)
+        layout.addWidget(self._header)
+        self._scroll = QScrollArea(self)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setStyleSheet("background: transparent; border: none;")
+        self._host = QWidget()
+        self._rows = QVBoxLayout(self._host)
+        self._rows.setSpacing(4)
+        self._scroll.setWidget(self._host)
+        layout.addWidget(self._scroll, 1)
+        self._header.connect_view_all(self._view_all)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._refresh)
         self._timer.start(5000)
         self._refresh()
 
+    def _view_all(self) -> None:
+        from girlfriend.ui.shell.aura.dialogs.memory_view_all import MemoryViewAllDialog
+        MemoryViewAllDialog(self._bootstrap, self).exec()
+
     def _refresh(self) -> None:
+        while self._rows.count():
+            item = self._rows.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
         mem = self._bootstrap.orchestrator.memory
-        rows = mem.recent_conversations(limit=6)
-        self._list.clear()
-        now = datetime.now(timezone.utc)
-        for row in reversed(rows[-6:]):
-            msg = (row.get("user_message") or "")[:60]
-            ts = row.get("timestamp")
-            rel = "recently"
-            if ts:
-                try:
-                    if isinstance(ts, str):
-                        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-                    else:
-                        dt = ts
-                    delta = now - dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else now - dt.astimezone(timezone.utc)
-                    hours = int(delta.total_seconds() // 3600)
-                    rel = f"{hours}h ago" if hours else "just now"
-                except (ValueError, TypeError):
-                    pass
-            item = QListWidgetItem(f"💭 {msg}  —  {rel}")
-            self._list.addItem(item)
+        colors = [AURA.secondary, AURA.primary, AURA.metric_gpu, AURA.metric_cpu]
+        for i, row in enumerate(reversed(mem.recent_conversations(limit=5))):
+            msg = (row.get("user_message") or "Conversation")[:80]
+            self._rows.addWidget(
+                MemoryRowWidget(msg, relative_time(row.get("timestamp")), colors[i % 4])
+            )
+        self._rows.addStretch()
+
+    def flash(self) -> None:
+        self.setStyleSheet(f"background: {_color(AURA.secondary, 20).name()}; border-radius: 8px;")
 
 
-class MissionLogPanel(AuraPanel):
-    """Structured system activity log."""
+class MissionLogPanel(QWidget):
+    _MEANINGFUL = frozenset({"CommandExecuted", "MessageReceived", "SystemHealthAlert"})
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__("Mission Log", parent, border_color=AURA.primary)
-        self._list = QListWidget(self.body)
-        self._list.setStyleSheet(
-            f"background: transparent; border: none; color: {AURA.text_primary}; font-size: 11px;"
-        )
-        self.set_body_widget(self._list)
-        self.push_line("System: AuraShell initialized")
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        self._header = PanelHeaderWidget("Mission Log", "Recent system activities", parent=self)
+        layout.addWidget(self._header)
+        self._scroll = QScrollArea(self)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._host = QWidget()
+        self._rows = QVBoxLayout(self._host)
+        self._scroll.setWidget(self._host)
+        layout.addWidget(self._scroll, 1)
+        self.push("System health check completed", AURA.metric_gpu)
 
-    def push_line(self, text: str) -> None:
-        ts = datetime.now().strftime("%H:%M:%S")
-        self._list.insertItem(0, QListWidgetItem(f"[{ts}] {text}"))
-        while self._list.count() > 40:
-            self._list.takeItem(self._list.count() - 1)
+    def push(self, message: str, color: str = AURA.primary) -> None:
+        ts = datetime.now().strftime("%I:%M %p")
+        self._rows.insertWidget(0, MissionRowWidget(ts, message, color))
+        while self._rows.count() > 25:
+            item = self._rows.takeAt(self._rows.count() - 1)
+            if item.widget():
+                item.widget().deleteLater()
 
     def subscribe(self, bridge: "EventUiBridge") -> None:
-        bridge.command_executed.connect(lambda ev: self.push_line(f"Command: {getattr(ev, 'command_name', ev)}"))
-        bridge.event_logged.connect(lambda ev: self.push_line(getattr(ev, "summary", str(ev))[:80]))
+        bridge.command_executed.connect(self._on_command)
+
+    def _on_command(self, ev: object) -> None:
+        if isinstance(ev, CommandExecuted):
+            name = ev.command_name.replace("_", " ").title()
+            self.push(name, AURA.secondary)
 
 
-class AiThoughtsPanel(AuraPanel):
-    """Real-time reasoning engine display."""
-
+class AiThoughtsPanel(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__("AI Thoughts", parent, border_color=AURA.secondary)
-        row = QHBoxLayout()
-        self._brain = _BrainIcon(self)
-        self._brain.setFixedSize(64, 64)
-        self._text = QLabel("Analyzing context and preparing response…", self)
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        header = QHBoxLayout()
+        col = QVBoxLayout()
+        col.addWidget(QLabel("AI Thoughts"))
+        sub = QLabel("Real-time reasoning engine")
+        sub.setFont(_font(8))
+        sub.setStyleSheet(f"color: {AURA.text_muted};")
+        col.addWidget(sub)
+        header.addLayout(col)
+        header.addStretch()
+        self._live = QLabel("● Live", self)
+        self._live.setStyleSheet(f"color: {AURA.primary}; font-size: 9px;")
+        header.addWidget(self._live)
+        layout.addLayout(header)
+
+        body = QHBoxLayout()
+        self._brain = _NeuralHeadIcon(self)
+        self._brain.setFixedSize(72, 72)
+        self._text = QLabel(format_pipeline_thought(None), self)
         self._text.setWordWrap(True)
-        self._text.setFont(_font(11))
+        self._text.setFont(_font(10))
         self._text.setStyleSheet(f"color: {AURA.text_muted};")
-        row.addWidget(self._brain)
-        row.addWidget(self._text, 1)
-        host = QWidget(self.body)
-        host.setLayout(row)
-        self.set_body_widget(host)
+        body.addWidget(self._brain)
+        body.addWidget(self._text, 1)
+        frame = QFrame(self)
+        frame.setLayout(body)
+        frame.setStyleSheet(
+            f"QFrame {{ border: 1px solid {_color(AURA.secondary, 50).name()}; border-radius: 10px; padding: 6px; }}"
+        )
+        layout.addWidget(frame, 1)
 
     def set_thought(self, text: str) -> None:
         self._text.setText(text)
 
     def subscribe(self, bridge: "EventUiBridge") -> None:
         bridge.pipeline_trace.connect(self._on_trace)
-        bridge.assistant_response.connect(lambda _ev: self.set_thought("Response delivered."))
+        bridge.assistant_response.connect(lambda _ev: self.set_thought("Response delivered to Shamim."))
 
     def _on_trace(self, ev: object) -> None:
-        stages = getattr(ev, "stages", None) or getattr(ev, "trace", None)
-        if stages:
-            self.set_thought(f"Pipeline: {' → '.join(str(s) for s in stages[-4:])}")
-        else:
-            self.set_thought(str(ev)[:120])
+        if isinstance(ev, PipelineTraceRecorded):
+            self.set_thought(format_pipeline_thought(ev.stages))
+        elif isinstance(ev, tuple):
+            self.set_thought(format_pipeline_thought(ev))
 
 
-class _BrainIcon(QWidget):
+class _NeuralHeadIcon(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._angle = 0.0
+        self._phase = 0.0
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self._timer.start(80)
 
     def _tick(self) -> None:
-        self._angle = (self._angle + 1.5) % 360.0
+        self._phase = (self._phase + 1.2) % 360.0
         self.update()
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         cx, cy = self.width() / 2.0, self.height() / 2.0
-        painter.translate(cx, cy)
-        painter.rotate(self._angle * 0.3)
-        painter.translate(-cx, -cy)
-        for i in range(8):
-            angle = math.radians(i * 45)
-            x = cx + 20 * math.cos(angle)
-            y = cy + 16 * math.sin(angle)
-            painter.setPen(QPen(_color(AURA.secondary, 180), 1.5))
-            painter.setBrush(_color(AURA.secondary, 60))
+        nodes = [(cx - 18, cy - 8), (cx - 8, cy - 18), (cx + 10, cy - 14), (cx + 20, cy), (cx + 6, cy + 16), (cx - 14, cy + 12)]
+        for i, (x, y) in enumerate(nodes):
+            for j in range(i + 1, len(nodes)):
+                painter.setPen(QPen(_color(AURA.secondary, 100), 1.0))
+                painter.drawLine(int(x), int(y), int(nodes[j][0]), int(nodes[j][1]))
+        for x, y in nodes:
+            painter.setBrush(_color(AURA.primary, 200))
+            painter.setPen(Qt.PenStyle.NoPen)
             painter.drawEllipse(int(x - 4), int(y - 4), 8, 8)
-        painter.setPen(QPen(_color(AURA.secondary, 200), 2.0))
-        painter.drawEllipse(int(cx - 18), int(cy - 14), 36, 28)

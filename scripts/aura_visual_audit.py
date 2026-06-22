@@ -16,11 +16,14 @@ def audit_layout(verbose: bool = False) -> bool:
     from girlfriend.ui.shell.aura.layout_spec import (
         EXPECTED_REGION_NAMES,
         build_layout,
+        compute_compression,
         iter_layout_regions,
+        layout_fits_canvas,
         validate_layout,
     )
 
     spec = build_layout()
+    compressed = build_layout(compression=0.8)
     issues = validate_layout(spec)
     names = tuple(name for name, _ in iter_layout_regions(spec))
 
@@ -31,7 +34,7 @@ def audit_layout(verbose: bool = False) -> bool:
         print(line if verbose else f"  {name}")
 
     if names != EXPECTED_REGION_NAMES:
-        print(f"FAIL: region names drifted")
+        print("FAIL: region names drifted")
         print(f"  expected: {EXPECTED_REGION_NAMES}")
         print(f"  got:      {names}")
         return False
@@ -42,8 +45,36 @@ def audit_layout(verbose: bool = False) -> bool:
             print(f"  - {issue}")
         return False
 
+    if not layout_fits_canvas(compressed):
+        print("FAIL: compressed layout exceeds canvas")
+        return False
+
+    comp = compute_compression(1280, 720)
+    print(f"Compression @1280x720: {comp:.2f}")
     print("PASS: layout structure OK")
     return True
+
+
+def audit_proxy_bounds(shell) -> bool:
+    """Ensure all placed proxies sit within the 1920x1080 design canvas."""
+    from girlfriend.ui.shell.aura.layout_spec import DESIGN_H, DESIGN_W
+
+    ok = True
+    for slot, proxy in shell._slot_proxies.items():
+        pos = proxy.pos()
+        size = proxy.size()
+        if pos.x() < -1 or pos.y() < -1:
+            print(f"FAIL: {slot} negative position")
+            ok = False
+        if pos.x() + size.width() > DESIGN_W + 2:
+            print(f"FAIL: {slot} exceeds width ({pos.x() + size.width():.0f} > {DESIGN_W})")
+            ok = False
+        if pos.y() + size.height() > DESIGN_H + 2:
+            print(f"FAIL: {slot} exceeds height ({pos.y() + size.height():.0f} > {DESIGN_H})")
+            ok = False
+    if ok:
+        print("PASS: all proxy bounds within canvas")
+    return ok
 
 
 def capture_screenshot(output: Path) -> bool:
@@ -61,10 +92,11 @@ def capture_screenshot(output: Path) -> bool:
     shell = AuraShell(config=cfg)
     shell.show()
     app.processEvents()
+    bounds_ok = audit_proxy_bounds(shell)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     pixmap = shell.grab()
-    ok = pixmap.save(str(output))
+    ok = pixmap.save(str(output)) and bounds_ok
     shell.close()
     app.processEvents()
     print(f"Screenshot saved: {output} ({'ok' if ok else 'failed'})")

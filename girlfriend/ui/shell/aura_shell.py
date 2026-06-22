@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import logging
+import shutil
+import tempfile
 import webbrowser
+from pathlib import Path
 from typing import Any, Optional
 
 from PyQt6.QtCore import Qt, QRectF, QTimer
 from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtWidgets import (
+    QDialog,
     QFileDialog,
     QGraphicsProxyWidget,
     QGraphicsView,
     QMessageBox,
     QSizePolicy,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -23,7 +28,6 @@ from girlfriend.services.events import (
     AssistantResponseGenerated,
     CommandExecuted,
     EmotionChanged,
-    EventLogEntry,
     MessageReceived,
     ModuleStateChanged,
     OrchestrationModeChanged,
@@ -33,8 +37,8 @@ from girlfriend.services.events import (
     utc_now,
 )
 from girlfriend.ui.bridge.event_ui_bridge import EventUiBridge
-from girlfriend.ui.modules.avatar import AvatarModule
 from girlfriend.ui.modules.chat import ChatModule
+from girlfriend.ui.modules.control_surface import ControlSurfaceModule
 from girlfriend.ui.shell.aura.components import (
     AiThoughtsPanel,
     AuraCommandDeck,
@@ -44,6 +48,8 @@ from girlfriend.ui.shell.aura.components import (
     MemoryCorePanel,
     MissionLogPanel,
 )
+from girlfriend.ui.shell.aura.dialogs.memory_view_all import MemoryViewAllDialog
+from girlfriend.ui.shell.aura.dialogs.settings_dialog import SettingsDialog
 from girlfriend.ui.shell.aura.layout_spec import (
     DESIGN_H,
     DESIGN_W,
@@ -51,6 +57,7 @@ from girlfriend.ui.shell.aura.layout_spec import (
     Z_COMMAND_DECK,
     Z_HUD,
     build_layout,
+    compute_compression,
     iter_layout_regions,
     validate_layout,
 )
@@ -108,6 +115,7 @@ class AuraShell(FramelessMainWindow):
         self._metrics: AuraMetricsColumn | None = None
         self._health: SystemHealthDonutWidget | None = None
         self._top_bar: AuraTopBar | None = None
+        self._memory_panel: MemoryCorePanel | None = None
 
         win_w = self._config.get_int("window_width", DESIGN_W)
         win_h = self._config.get_int("window_height", DESIGN_H)
@@ -165,8 +173,11 @@ class AuraShell(FramelessMainWindow):
         self._mount_aura()
         self._wire_menu()
 
-        if self._config.get_bool("voice_enabled", True):
+        voice_on = self._config.get_bool("voice_enabled", True)
+        if voice_on:
             self._bootstrap.start_voice()
+        if self._command_deck:
+            self._command_deck.set_voice_active(voice_on)
 
         QTimer.singleShot(0, self._sync_layout_and_view)
 
@@ -214,17 +225,11 @@ class AuraShell(FramelessMainWindow):
         sidebar.nav_clicked.connect(self._on_nav_clicked)
         self._place_widget(sidebar, spec.sidebar, slot="sidebar")
 
-        avatar_module = registry.dashboard_modules().get("avatar")
-        hero_factory = None
-        if isinstance(avatar_module, AvatarModule):
-            self._relay.bind(*avatar_module.tts_callbacks())
-
-            def _factory(parent: QWidget) -> QWidget:
-                return avatar_module.create_hero_widget(parent, proxy_mode=True)
-
-            hero_factory = _factory
-
-        self._hero = AuraHeroSection(hero_factory=hero_factory)
+        self._hero = AuraHeroSection()
+        self._relay.bind(
+            lambda _t: self._hero.set_speaking(True) if self._hero else None,
+            lambda _t: self._hero.set_speaking(False) if self._hero else None,
+        )
         self._hero.pill_clicked.connect(self._command_prefill)
         self._hero.action_requested.connect(self._on_quick_action)
         hero_panel = AuraPanel("", border_color="#00D2FF")
@@ -236,16 +241,22 @@ class AuraShell(FramelessMainWindow):
         metrics_panel.set_body_widget(self._metrics)
         self._place_panel(metrics_panel, spec.metrics_column, slot="metrics_column")
 
-        mem_panel = MemoryCorePanel(self._bootstrap)
-        self._place_panel(mem_panel, spec.bottom_memory, slot="bottom_memory")
+        self._memory_panel = MemoryCorePanel(self._bootstrap)
+        mem_wrap = AuraPanel("", border_color="#BD00FF")
+        mem_wrap.set_body_widget(self._memory_panel)
+        self._place_panel(mem_wrap, spec.bottom_memory, slot="bottom_memory")
 
         self._mission_log = MissionLogPanel()
         self._mission_log.subscribe(self._bridge)
-        self._place_panel(self._mission_log, spec.bottom_mission, slot="bottom_mission")
+        mission_wrap = AuraPanel("", border_color="#00D2FF")
+        mission_wrap.set_body_widget(self._mission_log)
+        self._place_panel(mission_wrap, spec.bottom_mission, slot="bottom_mission")
 
         self._thoughts = AiThoughtsPanel()
         self._thoughts.subscribe(self._bridge)
-        self._place_panel(self._thoughts, spec.bottom_thoughts, slot="bottom_thoughts")
+        thoughts_wrap = AuraPanel("", border_color="#BD00FF")
+        thoughts_wrap.set_body_widget(self._thoughts)
+        self._place_panel(thoughts_wrap, spec.bottom_thoughts, slot="bottom_thoughts")
 
         self._health = SystemHealthDonutWidget()
         health_panel = AuraPanel("System Health", border_color="#00FF85")
@@ -271,48 +282,172 @@ class AuraShell(FramelessMainWindow):
             if issues:
                 logger.warning("AURA layout: %s", "; ".join(issues))
 
+    def _hero_feedback(self, text: str) -> None:
+        if self._hero:
+            self._hero.set_response(text)
+
     def _command_prefill(self, text: str) -> None:
         if self._command_deck:
             self._command_deck.set_prefill(text)
+
+    def _run_direct_command(self, phrase: str, *, fallback_message: str | None = None) -> bool:
+        """Dispatch through CommandCenter without LLM when possible."""
+
+        def _noop(_msg: str) -> None:
+            pass
+
+        result = self._bootstrap.orchestrator.commands.dispatch(phrase, _noop)
+        if result.handled:
+            self._hero_feedback(result.reply)
+            if self._mission_log:
+                self._mission_log.push(result.reply[:80])
+            self._bootstrap.event_bus.publish(
+                CommandExecuted(command_name=phrase[:48], status="success")
+            )
+            return True
+        if fallback_message:
+            self._enqueue_message(fallback_message)
+        return False
+
+    def _run_system_cleanup(self) -> None:
+        removed = 0
+        freed = 0
+        for root in (Path(tempfile.gettempdir()), self._bootstrap.orchestrator.memory.db_path.parent / "cache"):
+            if not root.is_dir():
+                continue
+            for path in root.iterdir():
+                try:
+                    if path.is_file() and path.suffix.lower() in {".tmp", ".log", ".cache"}:
+                        size = path.stat().st_size
+                        path.unlink()
+                        removed += 1
+                        freed += size
+                    elif path.is_dir() and path.name.startswith("aura_"):
+                        size = sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+                        shutil.rmtree(path, ignore_errors=True)
+                        removed += 1
+                        freed += size
+                except OSError:
+                    continue
+        mb = freed / (1024 * 1024)
+        msg = f"Cleanup complete — removed {removed} items ({mb:.1f} MB freed)."
+        self._hero_feedback(msg)
+        if self._mission_log:
+            self._mission_log.push("System cleanup completed", "#00FF85")
+        self._bootstrap.event_bus.publish(
+            CommandExecuted(command_name="system_cleanup", status="success")
+        )
 
     def _on_quick_action(self, action_id: str) -> None:
         handlers = {
             "browser": self._open_browser,
             "files": self._open_files,
-            "cleanup": lambda: self._enqueue_message("run system cleanup"),
+            "cleanup": self._run_system_cleanup,
             "apps": self._open_launch,
-            "voice": self._on_voice_toggled,
-            "screenshot": lambda: self._enqueue_message("take a screenshot"),
+            "voice": self._focus_voice,
+            "screenshot": lambda: self._run_direct_command("take a screenshot"),
         }
         handler = handlers.get(action_id)
         if handler:
             handler()
 
+    def _flash_widget(self, widget: QWidget | None, duration_ms: int = 600) -> None:
+        if widget is None:
+            return
+        widget.setStyleSheet("background: rgba(0,210,255,0.12); border-radius: 8px;")
+        QTimer.singleShot(duration_ms, lambda: widget.setStyleSheet(""))
+
     def _on_nav_clicked(self, item_id: str) -> None:
-        if item_id == "settings":
-            self._show_diagnostics()
-        elif item_id == "apps_tools":
-            self._open_launch()
-        elif item_id == "ai_assistant":
+        if item_id == "mission_control":
+            self._hero_feedback("Dashboard overview — all systems nominal.")
+            return
+        if item_id == "ai_assistant":
             self._command_prefill("How can I help you today?")
-        elif item_id == "files_data":
-            self._open_files()
-        elif self._mission_log:
-            self._mission_log.push_line(f"Nav: {item_id}")
+            if self._hero:
+                self._hero.set_speaking(True)
+                QTimer.singleShot(800, lambda: self._hero.set_speaking(False) if self._hero else None)
+            return
+        if item_id == "chat_voice":
+            self._focus_voice()
+            return
+        if item_id == "system_monitor":
+            self._flash_widget(self._metrics)
+            if self._mission_log:
+                self._mission_log.push("Focused System Monitor", "#00D2FF")
+            return
+        if item_id == "performance_metrics":
+            if self._metrics:
+                self._metrics.flash()
+            return
+        if item_id == "memory_core":
+            if self._memory_panel:
+                self._memory_panel.flash()
+            MemoryViewAllDialog(self._bootstrap, self).exec()
+            return
+        if item_id == "knowledge_content":
+            MemoryViewAllDialog(self._bootstrap, self).exec()
+            return
+        if item_id == "automation":
+            self._open_automation()
+            return
+        if item_id == "apps_data":
+            self._open_launch()
+            return
+        if item_id == "settings":
+            dlg = SettingsDialog(self._config, self, show_diagnostics=False)
+            if dlg.exec():
+                self._config.save()
+            return
+        if item_id == "configuration":
+            dlg = SettingsDialog(self._config, self, show_diagnostics=True)
+            if dlg.exec():
+                self._config.save()
+            self._show_diagnostics()
+            return
+
+    def _open_automation(self) -> None:
+        registry = self._bootstrap.module_registry
+        mod = registry.dashboard_modules().get("control_surface")
+        if not isinstance(mod, ControlSurfaceModule):
+            QMessageBox.information(self, "Automation", "Control surface module is not available.")
+            return
+        mod.attach_bootstrap(self._bootstrap)
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Automation & Control")
+        dlg.resize(420, 360)
+        layout = QVBoxLayout(dlg)
+        layout.addWidget(mod.create_widget(dlg))
+        dlg.exec()
 
     def _open_browser(self) -> None:
         self._bootstrap.event_bus.publish(CommandExecuted(command_name="open_browser", status="success"))
         webbrowser.open("https://google.com")
+        self._hero_feedback("Sure! Opening browser for you now..")
+        if self._mission_log:
+            self._mission_log.push("Opened web browser", "#00D2FF")
 
     def _open_files(self) -> None:
-        self._bootstrap.event_bus.publish(CommandExecuted(command_name="organize_files", status="success"))
-        folder = QFileDialog.getExistingDirectory(self, "Select Folder")
-        if folder and self._mission_log:
-            self._mission_log.push_line(f"Selected folder: {folder}")
+        folder = QFileDialog.getExistingDirectory(self, "Select Folder to Organize")
+        if not folder:
+            return
+        phrase = f"open folder {folder}"
+        if not self._run_direct_command(phrase):
+            self._enqueue_message(f"organize files in {folder}")
+        if self._mission_log:
+            self._mission_log.push(f"Opened folder {Path(folder).name}", "#FF9500")
 
     def _open_launch(self) -> None:
         dlg = ModuleRegistryDialog(self._bootstrap.module_registry, self)
         dlg.exec()
+        if self._mission_log:
+            self._mission_log.push("Opened Apps & Data registry", "#BD00FF")
+
+    def _focus_voice(self) -> None:
+        if self._command_deck:
+            self._command_deck.set_prefill("")
+            self._command_deck.setFocus()
+        if not self._config.get_bool("voice_enabled", True):
+            self._on_voice_toggled()
 
     def _on_voice_toggled(self) -> None:
         enabled = self._config.get_bool("voice_enabled", True)
@@ -322,6 +457,8 @@ class AuraShell(FramelessMainWindow):
             self._bootstrap.start_voice()
         else:
             self._bootstrap.stop_voice()
+        if self._command_deck:
+            self._command_deck.set_voice_active(new_state)
 
     def _poll_speech_level(self) -> None:
         speaker = self._bootstrap.orchestrator.voice.speaker
@@ -332,11 +469,22 @@ class AuraShell(FramelessMainWindow):
             self._command_deck.set_level(level)
 
     def _sync_layout_and_view(self) -> None:
-        spec = build_layout(DESIGN_W, DESIGN_H)
+        vw = max(1, self.view.viewport().width())
+        vh = max(1, self.view.viewport().height())
+        comp = compute_compression(vw, vh)
+        spec = build_layout(DESIGN_W, DESIGN_H, compression=comp)
         self._layout = spec
         for name, rect in iter_layout_regions(spec):
             self._apply_rect_to_proxy(name, rect)
         self._fit_scene_to_view()
+        self._validate_proxy_bounds()
+
+    def _validate_proxy_bounds(self) -> None:
+        for slot, proxy in self._slot_proxies.items():
+            geom = proxy.widget().geometry() if proxy.widget() else None
+            pos = proxy.pos()
+            if pos.x() + proxy.size().width() > DESIGN_W + 1 or pos.y() + proxy.size().height() > DESIGN_H + 1:
+                logger.debug("AURA proxy %s may exceed canvas", slot)
 
     def _apply_rect_to_proxy(self, slot: str, rect) -> None:
         proxy = self._slot_proxies.get(slot)
@@ -348,6 +496,7 @@ class AuraShell(FramelessMainWindow):
         if widget:
             widget.resize(w, h)
             widget.setMinimumSize(w, h)
+            widget.setMaximumSize(w, h)
 
     def _fit_scene_to_view(self) -> None:
         self.scene.setSceneRect(_DESIGN_RECT)
@@ -356,7 +505,7 @@ class AuraShell(FramelessMainWindow):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        self._fit_scene_to_view()
+        self._sync_layout_and_view()
 
     def _wire_event_bus(self) -> None:
         bus = self._bootstrap.event_bus
@@ -367,13 +516,15 @@ class AuraShell(FramelessMainWindow):
             latency = meta.get("latency_ms")
             if latency is not None:
                 self._bootstrap.telemetry_store.set_api_latency_ms(float(latency))
+            reply = (ev.response_text or "").strip()
+            if reply:
+                short = reply if len(reply) < 120 else reply[:117] + "…"
+                self._hero_feedback(short)
             if self._thoughts:
                 self._thoughts.set_thought("Response delivered to Shamim.")
 
         def _telemetry(ev: TelemetryUpdated) -> None:
             self._bridge.telemetry_updated.emit(ev)
-            if self._mission_log and "cpu_pct" in ev.changed_fields:
-                self._mission_log.push_line(f"Telemetry: CPU at {int(ev.snapshot.cpu_pct)}%")
 
         def _health(ev: SystemHealthAlert) -> None:
             self._bridge.health_alert.emit(ev)
@@ -381,6 +532,10 @@ class AuraShell(FramelessMainWindow):
                 self._top_bar.set_secure(ev.severity not in ("error", "critical"), ev.message)
             if self._health:
                 self._health.set_alert(ev.message)
+
+        def _notify(ev: object) -> None:
+            if self._top_bar:
+                self._top_bar.increment_notifications()
 
         bus.subscribe(EmotionChanged, lambda ev: self._bridge.emotion_changed.emit(ev.new_emotion))
         bus.subscribe(AssistantResponseGenerated, _assistant)
@@ -390,32 +545,13 @@ class AuraShell(FramelessMainWindow):
         bus.subscribe(PipelineTraceRecorded, lambda ev: self._bridge.pipeline_trace.emit(ev))
         bus.subscribe(ModuleStateChanged, lambda ev: self._bridge.module_state_changed.emit(ev))
         bus.subscribe(OrchestrationModeChanged, lambda ev: self._bridge.mode_changed.emit(ev.mode))
+        bus.subscribe(MessageReceived, _notify)
+        bus.subscribe(AssistantResponseGenerated, _notify)
+        bus.subscribe(CommandExecuted, _notify)
         bus.subscribe(
             MessageReceived,
             lambda ev: logger.debug("message_received chars=%d", len(ev.content or "")),
         )
-
-        for et in (
-            MessageReceived,
-            AssistantResponseGenerated,
-            CommandExecuted,
-            EmotionChanged,
-            SystemHealthAlert,
-            TelemetryUpdated,
-            PipelineTraceRecorded,
-            ModuleStateChanged,
-            OrchestrationModeChanged,
-        ):
-            bus.subscribe(
-                et,
-                lambda ev, event_type=et: self._bridge.event_logged.emit(
-                    EventLogEntry(
-                        timestamp=utc_now(),
-                        event_type=getattr(event_type, "__name__", str(event_type)),
-                        summary=str(ev)[:240],
-                    )
-                ),
-            )
 
     def _wire_menu(self) -> None:
         bar = self.menuBar()
@@ -436,9 +572,6 @@ class AuraShell(FramelessMainWindow):
             mod.on_layout_breakpoint(bp)
 
     def _enqueue_message(self, text: str) -> None:
-        avatar = self._bootstrap.module_registry.dashboard_modules().get("avatar")
-        if isinstance(avatar, AvatarModule):
-            avatar.set_wave_active(True)
         if self._hero:
             self._hero.set_speaking(True)
         if self._thoughts:
@@ -450,9 +583,6 @@ class AuraShell(FramelessMainWindow):
         return {"kind": "orchestrator", "user": text}
 
     def _on_pipeline_finished(self, _payload: object) -> None:
-        avatar = self._bootstrap.module_registry.dashboard_modules().get("avatar")
-        if isinstance(avatar, AvatarModule):
-            avatar.set_wave_active(False)
         if self._hero:
             self._hero.set_speaking(False)
         chat = self._bootstrap.module_registry.dashboard_modules().get("chat")
@@ -460,13 +590,11 @@ class AuraShell(FramelessMainWindow):
             chat.set_thinking(False)
 
     def _on_pipeline_failed(self, message: str) -> None:
-        avatar = self._bootstrap.module_registry.dashboard_modules().get("avatar")
-        if isinstance(avatar, AvatarModule):
-            avatar.set_wave_active(False)
         if self._hero:
             self._hero.set_speaking(False)
         if self._thoughts:
             self._thoughts.set_thought(f"Error: {message}")
+        self._hero_feedback(f"Something went wrong: {message[:80]}")
         logger.error("Pipeline failure: %s", message)
 
     def closeEvent(self, event) -> None:

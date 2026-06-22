@@ -47,6 +47,13 @@ def rects_overlap(a: Rect, b: Rect, gap: float = 0.0) -> bool:
     )
 
 
+def compute_compression(view_w: float, view_h: float) -> float:
+    """Scale factor when the viewport is smaller than the design canvas."""
+    if view_w <= 0 or view_h <= 0:
+        return 1.0
+    return min(1.0, view_w / DESIGN_W, view_h / DESIGN_H)
+
+
 def clamp_rect(r: Rect, canvas_w: float, canvas_h: float, margin: float = 0.0) -> Rect:
     x = max(margin, r.x)
     y = max(margin, r.y)
@@ -72,13 +79,19 @@ class AuraLayoutSpec:
         return build_layout(width, height)
 
 
-def build_layout(width: float = DESIGN_W, height: float = DESIGN_H) -> AuraLayoutSpec:
+def build_layout(
+    width: float = DESIGN_W,
+    height: float = DESIGN_H,
+    *,
+    compression: float = 1.0,
+) -> AuraLayoutSpec:
     w, h = width, height
     mx = EDGE_MARGIN_PX
     gap = GAP_PX
+    comp = max(0.72, min(1.0, compression))
     top_h = 72.0
-    deck_h = 80.0
-    bottom_h = 200.0
+    deck_h = 80.0 * comp
+    bottom_h = 200.0 * comp
 
     deck_y = h - EDGE_MARGIN_PX - deck_h
     bottom_y = deck_y - gap - bottom_h
