@@ -34,6 +34,8 @@ class ConfigManager:
                 "vosk_model_path": "",
                 "window_width": 1920,
                 "window_height": 1080,
+                "summarize_threshold": 1000,
+                "post_summarize_keep": 200,
                 "smart_home_webhook_url": "",
             },
         )

@@ -384,9 +384,6 @@ class AuraShell(FramelessMainWindow):
             return
         if item_id == "ai_assistant":
             self._command_prefill("How can I help you today?")
-            if self._hero:
-                self._hero.set_speaking(True)
-                QTimer.singleShot(800, lambda: self._hero.set_speaking(False) if self._hero else None)
             return
         if item_id == "chat_voice":
             self._focus_voice()
@@ -651,9 +648,10 @@ class AuraShell(FramelessMainWindow):
             mod.on_layout_breakpoint(bp)
 
     def _enqueue_message(self, text: str) -> None:
+        if self._bootstrap.orchestrator.voice.is_speaking():
+            self._bootstrap.orchestrator.voice.stop_speaking()
         if self._hero:
             self._hero.set_processing("Thinking…")
-            self._hero.set_speaking(True)
         if self._thoughts:
             self._thoughts.set_thought(f"Processing: {text[:80]}…")
         self._runner.run(self._execute_pipeline, text)
@@ -664,14 +662,18 @@ class AuraShell(FramelessMainWindow):
 
     def _on_pipeline_finished(self, _payload: object) -> None:
         if self._hero:
-            self._hero.set_speaking(False)
+            self._hero.clear_processing()
         chat = self._bootstrap.module_registry.dashboard_modules().get("chat")
         if isinstance(chat, ChatModule):
             chat.set_thinking(False)
 
     def _on_pipeline_failed(self, message: str) -> None:
         if self._hero:
-            self._hero.set_speaking(False)
+            self._hero.clear_processing()
+            if self._bootstrap.orchestrator.voice.is_speaking():
+                self._bootstrap.orchestrator.voice.stop_speaking()
+            else:
+                self._hero.set_speaking(False)
         if self._thoughts:
             self._thoughts.set_thought(f"Error: {message}")
         self._hero_feedback(f"Something went wrong: {message[:80]}")

@@ -123,6 +123,23 @@ class AuraDialogueCard(QFrame):
         self._mode.setText("Processing…")
         self._mode.setStyleSheet(f"color: {AURA.secondary}; background: transparent;")
 
+    def clear_processing(self) -> None:
+        """Return dialogue card to idle when thinking completes (not during TTS)."""
+        if self._speaking:
+            return
+        self._type_timer.stop()
+        if self._full_text:
+            self._show_message()
+        else:
+            self._placeholder.setText("Ready when you are.")
+            self._show_placeholder()
+        if self._local_voice:
+            self._mode.setText("Local · Companion")
+            self._mode.setStyleSheet(f"color: {AURA.secondary}; background: transparent;")
+        else:
+            self._mode.setText("Companion")
+            self._mode.setStyleSheet(f"color: {AURA.text_muted}; background: transparent;")
+
     def set_speaking(self, active: bool) -> None:
         self._speaking = active
         if active:

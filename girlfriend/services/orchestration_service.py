@@ -14,10 +14,14 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from girlfriend.ai_models.model_router import AURA_SYSTEM_PROMPT, ModelRouter, RouterResult
+from girlfriend.ai_models.persona import build_persona_prompt, ensure_girlfriend_profile
+from girlfriend.core.conversation_learner import learn_from_exchange
+from girlfriend.core.conversation_summarizer import maybe_schedule_summarization
 from girlfriend.commands import girlfriend_emotions
 from girlfriend.core.command_center import CommandCenter, CommandResult
 from girlfriend.core.memory_system import MemorySystem
 from girlfriend.core.security import ProcessRateLimiter
+from girlfriend.core.vector_memory import VectorMemory, format_recall_hits
 from girlfriend.core.self_learner import SelfLearner
 from girlfriend.domain.pipeline import PipelineStage
 from girlfriend.plugins.plugin_manager import PluginContext, PluginManager
@@ -50,13 +54,18 @@ def _clip_line(text: str, limit: int = _CONTEXT_LINE_MAX) -> str:
     return clean[: limit - 1] + "…"
 
 
-def _build_memory_context(memory: MemorySystem, current_user: str) -> tuple[str, str]:
-    """Return (system_facts_block, enriched_user_prompt_suffix)."""
+def _build_memory_context(
+    memory: MemorySystem,
+    current_user: str,
+    vector: VectorMemory | None = None,
+) -> tuple[str, str, list[str]]:
+    """Return (system_facts_block, enriched_user_prompt_suffix, fact_lines for router)."""
     facts = memory.list_facts(limit=12)
-    fact_lines = [f"- {f['key']}: {f['value']}" for f in facts if f.get("value")]
+    fact_lines = [f"{f['key']}: {f['value']}" for f in facts if f.get("value")]
+    display_lines = [f"- {line}" for line in fact_lines]
     facts_block = ""
-    if fact_lines:
-        facts_block = "Known facts about Shamim:\n" + "\n".join(fact_lines)
+    if display_lines:
+        facts_block = "Known facts about Shamim:\n" + "\n".join(display_lines)
 
     prof = memory.get_primary_profile()
     if prof:
@@ -80,11 +89,21 @@ def _build_memory_context(memory: MemorySystem, current_user: str) -> tuple[str,
         if ai_msg:
             context_lines.append(f"You: {ai_msg}")
 
+    if vector and vector.enabled:
+        existing_keys = {f["key"] for f in facts if f.get("key")}
+        hits = vector.search(current_user, limit=5)
+        recall_block = format_recall_hits(hits, existing_fact_keys=existing_keys)
+        if recall_block:
+            facts_block += ("\n\n" if facts_block else "") + recall_block
+            for hit in hits:
+                if hit.source == "fact" and hit.text not in fact_lines:
+                    fact_lines.append(hit.text)
+
     context_block = "\n".join(context_lines)
     enriched = current_user
     if context_block:
         enriched = f"Recent conversation:\n{context_block}\n\nUser: {current_user}"
-    return facts_block, enriched
+    return facts_block, enriched, fact_lines
 
 
 class OrchestrationRequest(BaseModel):
@@ -126,8 +145,10 @@ class OrchestrationService:
         plugins: Optional[PluginManager] = None,
         event_bus: Optional["EventBus"] = None,
         rate_limiter: Optional[ProcessRateLimiter] = None,
+        vector: Optional[VectorMemory] = None,
     ) -> None:
         self._memory = memory
+        self._vector = vector
         self._router = router
         self._commands = commands
         self._learner = learner
@@ -174,6 +195,26 @@ class OrchestrationService:
 
     def _speak_channel(self) -> Callable[[str], None]:
         return self._speak_safe
+
+    def _persist_turn(
+        self,
+        user_message: str,
+        ai_response: str,
+        emotion: Optional[str] = None,
+    ) -> None:
+        conv_id = self._memory.add_conversation(user_message, ai_response, emotion)
+        if self._vector and self._vector.enabled:
+            self._vector.index_turn(
+                user_message,
+                ai_response,
+                conv_id=conv_id,
+                emotion=emotion,
+            )
+        maybe_schedule_summarization(
+            self._memory,
+            router=self._router,
+            vector=self._vector,
+        )
 
     def _notify_emotion(self, emotion: str) -> None:
         if self._emit_emotion:
@@ -269,7 +310,10 @@ class OrchestrationService:
                 emotion = girlfriend_emotions.EMOTION_LISTENING
             stages.append(PipelineStage("self_learner", "success", "feedback"))
             self._notify_emotion(emotion)
-            self._memory.add_conversation(stripped, feedback_reply, emotion)
+            self._persist_turn(stripped, feedback_reply, emotion)
+            learn_from_exchange(
+                self._memory, stripped, feedback_reply, emotion=emotion, vector=self._vector
+            )
             self._learner.record_exchange(stripped, feedback_reply)
             self._speak_safe(feedback_reply)
             resp = OrchestrationResponse(
@@ -289,7 +333,10 @@ class OrchestrationService:
                 reply, emotion, module = plugin_hit
                 stages.append(PipelineStage("plugin", "success", module))
                 self._notify_emotion(emotion)
-                self._memory.add_conversation(stripped, reply, emotion)
+                self._persist_turn(stripped, reply, emotion)
+                learn_from_exchange(
+                    self._memory, stripped, reply, emotion=emotion, vector=self._vector
+                )
                 self._learner.record_exchange(stripped, reply)
                 self._speak_safe(reply)
                 resp = OrchestrationResponse(
@@ -308,7 +355,10 @@ class OrchestrationService:
             stages.append(PipelineStage("command", "success", cmd.source))
             self._notify_emotion(cmd.emotion)
             reply_text = cmd.reply.strip() or "Done."
-            self._memory.add_conversation(stripped, reply_text, cmd.emotion)
+            self._persist_turn(stripped, reply_text, cmd.emotion)
+            learn_from_exchange(
+                self._memory, stripped, reply_text, emotion=cmd.emotion, vector=self._vector
+            )
             self._learner.record_exchange(stripped, reply_text)
             self._speak_safe(reply_text)
             resp = OrchestrationResponse(
@@ -335,15 +385,17 @@ class OrchestrationService:
         tone_hint = self._learner.tone_hint_for_prompt()
         system_prompt = AURA_SYSTEM_PROMPT.strip()
         user_name = self._commands.build_context(speak_fn).profile_name
+        ensure_girlfriend_profile(self._memory, user_name)
         system_prompt += f"\n- The user's preferred name is {user_name}."
+        system_prompt += "\n" + build_persona_prompt(self._memory, user_name)
         if tone_hint:
             system_prompt += f"\n- Tone hint: {tone_hint}"
 
-        facts_block, enriched_prompt = _build_memory_context(self._memory, stripped)
+        facts_block, enriched_prompt, fact_lines = _build_memory_context(
+            self._memory, stripped, self._vector
+        )
         if facts_block:
             system_prompt += f"\n\n{facts_block}"
-
-        fact_lines = [f"{f['key']}: {f['value']}" for f in self._memory.list_facts(limit=12)]
 
         emotion = girlfriend_emotions.classify_user_message(stripped)
         self._notify_emotion(emotion)
@@ -366,7 +418,14 @@ class OrchestrationService:
             from girlfriend.ai_models.local_offline_responder import offline_reply
 
             fallback = offline_reply(stripped, user_name=user_name, memory_facts=fact_lines)
-            self._memory.add_conversation(stripped, fallback, girlfriend_emotions.EMOTION_SAD)
+            self._persist_turn(stripped, fallback, girlfriend_emotions.EMOTION_SAD)
+            learn_from_exchange(
+                self._memory,
+                stripped,
+                fallback,
+                emotion=girlfriend_emotions.EMOTION_SAD,
+                vector=self._vector,
+            )
             self._learner.record_exchange(stripped, fallback)
             self._speak_safe(fallback)
             resp = OrchestrationResponse(
@@ -397,7 +456,10 @@ class OrchestrationService:
         )
         meta = dict(routed.metadata or {})
         meta["latency_ms"] = round(latency_ms, 2)
-        self._memory.add_conversation(stripped, reply, emotion)
+        self._persist_turn(stripped, reply, emotion)
+        learn_from_exchange(
+            self._memory, stripped, reply, emotion=emotion, vector=self._vector
+        )
         self._learner.record_exchange(stripped, reply)
         self._speak_safe(reply)
         source = "offline" if routed.provider == "offline_responder" else "llm"

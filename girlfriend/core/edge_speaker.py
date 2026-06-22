@@ -89,6 +89,7 @@ class EdgeSpeaker:
         self._q.put(_SpeakJob(text=cleaned, interrupt_prior=interrupt))
 
     def stop_speech(self) -> None:
+        was_speaking = self._speaking.is_set()
         while True:
             try:
                 self._q.get_nowait()
@@ -104,6 +105,11 @@ class EdgeSpeaker:
                 pygame.mixer.music.stop()
         except Exception:
             pass
+        if was_speaking and self._on_done:
+            try:
+                self._on_done("")
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("on_done interrupt: %s", exc)
 
     def _level_loop(self, duration: float, stop: threading.Event) -> None:
         start = time.monotonic()
@@ -162,25 +168,27 @@ class EdgeSpeaker:
 
             utterance = job.text
             self._current_text = utterance
-            self._speaking.set()
-            if self._on_start:
-                try:
-                    self._on_start(utterance)
-                except Exception as exc:  # noqa: BLE001
-                    logger.debug("on_start: %s", exc)
-
             level_stop = threading.Event()
-            level_thread = threading.Thread(
-                target=self._level_loop,
-                args=(max(0.5, len(utterance) / 14.0), level_stop),
-                daemon=True,
-            )
-            level_thread.start()
+            level_thread: Optional[threading.Thread] = None
             spoken = False
             try:
                 with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp:
                     tmp_path = Path(tmp.name)
                 self._synthesize_sync(utterance, tmp_path)
+
+                self._speaking.set()
+                if self._on_start:
+                    try:
+                        self._on_start(utterance)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug("on_start: %s", exc)
+
+                level_thread = threading.Thread(
+                    target=self._level_loop,
+                    args=(max(0.5, len(utterance) / 14.0), level_stop),
+                    daemon=True,
+                )
+                level_thread.start()
                 self._play_file(tmp_path)
                 tmp_path.unlink(missing_ok=True)
                 spoken = True
@@ -188,7 +196,8 @@ class EdgeSpeaker:
                 logger.exception("Edge TTS failed: %s", exc)
             finally:
                 level_stop.set()
-                level_thread.join(timeout=0.5)
+                if level_thread is not None:
+                    level_thread.join(timeout=0.5)
                 self._set_output_level(0.0)
 
             self._speaking.clear()

@@ -37,6 +37,8 @@ pydantic>=2.0.0,<3.0.0
 
 # Data / ML utilities (used by bridges and vector pipeline)
 numpy>=1.26.0,<3.0.0
+chromadb>=0.5.0,<1.0.0
+sentence-transformers>=3.0.0,<4.0.0
 
 # Persistence (ORM; SQLite today, Postgres/MySQL-ready)
 SQLAlchemy>=2.0.0,<3.0.0

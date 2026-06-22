@@ -242,6 +242,9 @@ class AuraHeroSection(QWidget):
     def set_processing(self, hint: str = "Thinking…") -> None:
         self._dialogue.set_processing(hint)
 
+    def clear_processing(self) -> None:
+        self._dialogue.clear_processing()
+
     def set_response(self, text: str, *, local_voice: bool = False) -> None:
         self._dialogue.set_link_mode(local=local_voice)
         self._dialogue.set_message(text, animate=False)

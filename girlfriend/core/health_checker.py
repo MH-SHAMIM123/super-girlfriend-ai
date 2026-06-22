@@ -20,6 +20,7 @@ from girlfriend.core.memory_system import MemorySystem
 
 if TYPE_CHECKING:
     from girlfriend.ai_models.model_router import ModelRouter
+    from girlfriend.core.vector_memory import VectorMemory
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,7 @@ class HealthChecker:
     """Aggregates quick health probes suitable for UI badges or watchdogs."""
 
     memory: MemorySystem = field(default_factory=MemorySystem)
+    vector: Optional["VectorMemory"] = field(default=None, repr=False)
     _router: Optional["ModelRouter"] = field(default=None, repr=False)
 
     def attach_router(self, router: "ModelRouter") -> None:
@@ -133,12 +135,18 @@ class HealthChecker:
                 results[name] = False
         return {"ok": True, "modules": results}
 
+    def check_vector_memory(self) -> dict[str, Any]:
+        if self.vector is None:
+            return {"ok": False, "enabled": False, "detail": "not wired"}
+        return self.vector.healthcheck()
+
     def run_lightweight_checks(self) -> dict[str, Any]:
         """Fast periodic checks — no mic open, no live LLM API calls."""
         return {
             "platform": sys.platform,
             "python": sys.version.split()[0],
             "database": self.check_database(),
+            "vector_memory": self.check_vector_memory(),
             "disk": self.check_disk(),
             "process": self.check_process(interval=None),
             "temp": self.check_temp_writable(),
@@ -153,6 +161,7 @@ class HealthChecker:
             "stt": self.check_stt_engines(),
             "llm_providers": self.check_llm_providers(deep=True),
             "database": self.check_database(),
+            "vector_memory": self.check_vector_memory(),
             "disk": self.check_disk(),
             "process": self.check_process(interval=0.2),
             "temp": self.check_temp_writable(),

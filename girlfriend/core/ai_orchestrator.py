@@ -12,6 +12,7 @@ from typing import Any, Callable, Optional
 from girlfriend.core.health_checker import HealthChecker
 from girlfriend.core.memory_system import MemorySystem
 from girlfriend.core.self_learner import SelfLearner
+from girlfriend.core.vector_memory import VectorMemory
 from girlfriend.core.voice_engine import VoiceEngine
 from girlfriend.core.command_center import CommandCenter
 from girlfriend.ai_models.model_router import ModelRouter
@@ -61,6 +62,7 @@ class AIOrchestrator:
         self,
         *,
         memory: Optional[MemorySystem] = None,
+        vector: Optional[VectorMemory] = None,
         router: Optional[ModelRouter] = None,
         voice: Optional[VoiceEngine] = None,
         commands: Optional[CommandCenter] = None,
@@ -81,6 +83,7 @@ class AIOrchestrator:
         on_tts_done: Optional[Callable[[str], None]] = None,
     ) -> None:
         self.memory = memory or MemorySystem()
+        self.vector = vector or VectorMemory()
         self.router = router or ModelRouter()
         self._voice_enabled = bool(voice_enabled)
         self.voice = voice or VoiceEngine(
@@ -110,6 +113,7 @@ class AIOrchestrator:
             emit_emotion=self._emit_emotion if self._on_emotion else None,
             plugins=self._plugins,
             event_bus=event_bus,
+            vector=self.vector,
         )
 
     @property
@@ -128,7 +132,7 @@ class AIOrchestrator:
         cleaned = (msg or "").strip()
         if not cleaned or not self._voice_enabled:
             return
-        self.voice.speak(cleaned)
+        self.voice.speak(cleaned, interrupt=True)
 
     def start_voice_pipeline(self) -> None:
         """Starts TTS worker and background listening routed through the service."""

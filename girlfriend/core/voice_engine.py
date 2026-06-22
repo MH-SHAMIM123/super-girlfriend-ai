@@ -109,6 +109,9 @@ class VoiceEngine:
     def speak(self, text: str, *, interrupt: bool = False) -> None:
         self.speaker.speak(text, interrupt=interrupt)
 
+    def is_speaking(self) -> bool:
+        return self.speaker.is_speaking()
+
     def stop_speaking(self) -> None:
         self.speaker.stop_speech()
 

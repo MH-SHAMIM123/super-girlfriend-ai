@@ -102,7 +102,7 @@ class MemorySystem:
             "learned_commands.json": {"commands": []},
             "conversation_history.json": {"turns": []},
             "settings.json": {"theme": "dark", "primary_model": "auto"},
-            "personality.json": {"warmth": 0.85, "playfulness": 0.7},
+            "personality.json": {"warmth": 0.9, "playfulness": 0.75, "role": "girlfriend"},
         }
         for name, payload in defaults.items():
             p = data_dir / name
@@ -132,7 +132,7 @@ class MemorySystem:
                 s.add(
                     User(
                         name=default_name,
-                        relationship_status="friend",
+                        relationship_status="girlfriend",
                     )
                 )
         self._sync_profile_json()
@@ -190,6 +190,61 @@ class MemorySystem:
             u.updated_at = datetime.now()
         self._sync_profile_json()
 
+    def conversation_count(self) -> int:
+        with self._session() as s:
+            return int(s.scalar(select(func.count()).select_from(Conversation)) or 0)
+
+    def fetch_oldest_conversations(self, limit: int) -> list[dict[str, Any]]:
+        with self._session() as s:
+            rows = list(
+                s.scalars(
+                    select(Conversation).order_by(Conversation.timestamp.asc()).limit(max(1, limit))
+                ).all()
+            )
+        return [
+            {
+                "id": int(r.id),
+                "user_message": r.user_message,
+                "ai_response": r.ai_response,
+                "emotion": r.emotion,
+                "timestamp": r.timestamp,
+            }
+            for r in rows
+        ]
+
+    def trim_conversations_keep_recent(self, keep: int) -> list[int]:
+        """Delete older rows; return IDs of removed conversations."""
+        with self._session() as s:
+            total = int(s.scalar(select(func.count()).select_from(Conversation)) or 0)
+            if total <= keep:
+                return []
+            keep_ids = list(
+                s.scalars(
+                    select(Conversation.id)
+                    .order_by(Conversation.timestamp.desc())
+                    .limit(max(1, keep))
+                ).all()
+            )
+            if not keep_ids:
+                return []
+            to_delete = list(
+                s.scalars(select(Conversation.id).where(~Conversation.id.in_(keep_ids))).all()
+            )
+            if to_delete:
+                s.execute(delete(Conversation).where(Conversation.id.in_(to_delete)))
+            return [int(x) for x in to_delete]
+
+    def trim_conversation_json(self, keep: int) -> None:
+        data_dir = _default_data_dir()
+        path = data_dir / "conversation_history.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            return
+        turns: list[dict[str, Any]] = data.setdefault("turns", [])
+        data["turns"] = turns[-max(1, keep) :]
+        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
     def add_conversation(
         self, user_message: str, ai_response: str, emotion: Optional[str] = None
     ) -> int:
@@ -224,10 +279,10 @@ class MemorySystem:
                 "ts": datetime.utcnow().isoformat() + "Z",
             }
         )
-        data["turns"] = turns[-200:]
+        data["turns"] = turns[-800:]
         path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
-    def _trim_short_term_orm(self, s: Session, keep: int = 50) -> None:
+    def _trim_short_term_orm(self, s: Session, keep: int = 300) -> None:
         total = s.scalar(select(func.count()).select_from(Conversation)) or 0
         if int(total) <= keep:
             return

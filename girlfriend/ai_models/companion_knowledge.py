@@ -9,6 +9,8 @@ import re
 from datetime import datetime
 from typing import Optional
 
+from girlfriend.ai_models.qa_corpus import match_corpus
+
 # (pattern, bangla_reply, english_reply) — order matters; identity first
 _ENTRIES: list[tuple[str, str, str]] = [
     (
@@ -100,6 +102,11 @@ def try_knowledge_answer(text: str, *, bangla: bool, name: str) -> Optional[str]
     raw = (text or "").strip()
     if not raw:
         return None
+
+    corpus_hit = match_corpus(raw, bangla=bangla, name=name)
+    if corpus_hit:
+        return corpus_hit
+
     t = raw.lower()
     for pattern, bn, en in _ENTRIES:
         if re.search(pattern, t, re.IGNORECASE) or re.search(pattern, raw):

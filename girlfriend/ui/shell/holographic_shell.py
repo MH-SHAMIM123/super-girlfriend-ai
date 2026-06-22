@@ -830,6 +830,8 @@ class HolographicShell(FramelessMainWindow):
         QMessageBox.information(self, "Diagnostics", text[:8000])
 
     def _enqueue_message(self, text: str) -> None:
+        if self._bootstrap.orchestrator.voice.is_speaking():
+            self._bootstrap.orchestrator.voice.stop_speaking()
         avatar = self._bootstrap.module_registry.dashboard_modules().get("avatar")
         if isinstance(avatar, AvatarModule):
             avatar.set_wave_active(True)

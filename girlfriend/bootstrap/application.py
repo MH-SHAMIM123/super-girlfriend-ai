@@ -95,12 +95,19 @@ class ApplicationBootstrap:
         tap.attach(bus, _EVENT_TYPES)
 
         memory = MemorySystem()
-        health = HealthChecker(memory=memory)
+        from girlfriend.ai_models.persona import ensure_girlfriend_profile
+        from girlfriend.core.vector_memory import VectorMemory
+
+        ensure_girlfriend_profile(memory)
+        vector = VectorMemory()
+        vector.backfill(memory)
+        health = HealthChecker(memory=memory, vector=vector)
         telemetry = TelemetryStore(event_bus=bus, control=control, health=health)
         probe = HealthProbe(event_bus=bus, health=health, interval_sec=60.0)
 
         orchestrator = AIOrchestrator(
             memory=memory,
+            vector=vector,
             require_wake_word=cfg.get_bool("require_wake_word", False),
             voice_enabled=cfg.get_bool("voice_enabled", True),
             stt_engine=str(cfg.get("stt_engine", "auto")),

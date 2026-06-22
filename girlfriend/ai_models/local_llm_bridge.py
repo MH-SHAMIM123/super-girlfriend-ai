@@ -30,11 +30,39 @@ def _normalize_base(url: str) -> str:
     return u if u.endswith("/") else u + "/"
 
 
+_AURA_BAKED_MODELS = frozenset({"aura"})
+
+
+def _memory_only_system(system: str) -> str:
+    """Strip baked identity/persona; keep runtime memory blocks for aura model."""
+    if not system:
+        return ""
+    for marker in (
+        "\n\nKnown facts",
+        "\n\nRelevant memories",
+        "\n\nProfile:",
+        "\n- Tone hint:",
+        "\n- The user's preferred name",
+    ):
+        if marker in system:
+            return system[system.index(marker) :].lstrip()
+    return ""
+
+
 @dataclass
 class LocalLLMBridge:
     base_url: str = "http://127.0.0.1:11434"
-    model: str = "llama3.2"
+    model: str = "aura"
     timeout_seconds: float = 120.0
+
+    def uses_baked_system(self) -> bool:
+        base = self.model.split(":")[0].lower()
+        if base in _AURA_BAKED_MODELS:
+            return True
+        from girlfriend.core.security import SecurityManager
+
+        flag = (SecurityManager.get_env("AURA_USE_BAKED_SYSTEM") or "").strip().lower()
+        return flag in {"1", "true", "yes", "on"}
 
     def __post_init__(self) -> None:
         from girlfriend.core.security import SecurityManager
@@ -46,7 +74,7 @@ class LocalLLMBridge:
         if env_model:
             self.model = env_model
         self.base_url = _normalize_base(str(self.base_url))
-        self.model = str(self.model or "llama3.2").strip()
+        self.model = str(self.model or "aura").strip()
         self.timeout_seconds = float(self.timeout_seconds)
 
     def is_configured(self) -> bool:
@@ -87,8 +115,11 @@ class LocalLLMBridge:
             raise RuntimeError("Local LLM bridge is missing base URL or model name.")
 
         messages: list[dict[str, str]] = []
-        if system:
-            messages.append({"role": "system", "content": system})
+        effective_system = system
+        if system and self.uses_baked_system():
+            effective_system = _memory_only_system(system) or None
+        if effective_system:
+            messages.append({"role": "system", "content": effective_system})
         messages.append({"role": "user", "content": prompt})
 
         url = urljoin(self.base_url, "api/chat")

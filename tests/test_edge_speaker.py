@@ -24,6 +24,49 @@ def test_output_level_idle() -> None:
     assert speaker.output_level() == 0.0
 
 
+def test_stop_speech_invokes_on_done_when_speaking() -> None:
+    speaker = EdgeSpeaker(on_done=MagicMock())
+    speaker._speaking.set()
+    speaker.stop_speech()
+    speaker._on_done.assert_called_once_with("")
+
+
+@patch("girlfriend.core.edge_speaker.asyncio.run")
+@patch("girlfriend.core.edge_speaker.tempfile.NamedTemporaryFile")
+def test_worker_on_start_after_synthesis(mock_tmp, mock_asyncio_run) -> None:
+    import sys
+
+    mock_tmp.return_value.__enter__.return_value.name = "fake.mp3"
+    on_start = MagicMock()
+    on_done = MagicMock()
+    sys.modules["edge_tts"] = MagicMock()
+
+    speaker = EdgeSpeaker(on_start=on_start, on_done=on_done)
+    speaker._q = queue.Queue()
+    speaker._stop.clear()
+
+    play_order: list[str] = []
+
+    def _play(_path):
+        play_order.append("play")
+        return 0.5
+
+    def _track_start(_text):
+        play_order.append("on_start")
+
+    on_start.side_effect = _track_start
+
+    with patch.object(speaker, "_play_file", side_effect=_play):
+        speaker._q.put(_SpeakJob(text="test", interrupt_prior=False))
+        speaker._q.put(None)
+        speaker._worker()
+
+    assert play_order == ["on_start", "play"]
+    on_done.assert_called_once()
+    assert speaker.output_level() == 0.0
+    sys.modules.pop("edge_tts", None)
+
+
 @patch("girlfriend.core.edge_speaker.asyncio.run")
 @patch("girlfriend.core.edge_speaker.tempfile.NamedTemporaryFile")
 def test_worker_playback_mocked(mock_tmp, mock_asyncio_run) -> None:
@@ -45,3 +88,4 @@ def test_worker_playback_mocked(mock_tmp, mock_asyncio_run) -> None:
     on_done.assert_called_once()
     assert speaker.output_level() == 0.0
     sys.modules.pop("edge_tts", None)
+

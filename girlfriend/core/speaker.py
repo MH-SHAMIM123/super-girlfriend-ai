@@ -94,6 +94,7 @@ class Speaker:
         self._q.put(_SpeakJob(text=cleaned, interrupt_prior=interrupt))
 
     def stop_speech(self) -> None:
+        was_speaking = self._speaking.is_set()
         while True:
             try:
                 self._q.get_nowait()
@@ -107,6 +108,11 @@ class Speaker:
         self._speaking.clear()
         self._current_text = ""
         self._set_output_level(0.0)
+        if was_speaking and self._on_done:
+            try:
+                self._on_done("")
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("on_done interrupt: %s", exc)
 
     def set_rate(self, rate: int) -> None:
         self._rate = int(rate)
